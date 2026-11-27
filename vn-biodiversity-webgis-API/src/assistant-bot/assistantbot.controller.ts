@@ -8,7 +8,7 @@ import type { AssistantBotAnswer } from './assistantbot.service';
 export class AssistantBotController {
   constructor(private readonly service: AssistantBotService) {}
   @Post('answer')
-  answer(@Body() body: { question?: string } | undefined): Promise<AssistantBotAnswer> {
-    return this.service.answer(body?.question ?? '');
+  answer(@Body() body: { question?: string; history?: string[] } | undefined): Promise<AssistantBotAnswer> {
+    return this.service.answer(body?.question ?? '', body?.history ?? []);
   }
 }

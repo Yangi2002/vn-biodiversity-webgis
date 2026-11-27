@@ -1,0 +1,27 @@
+{
+  "corpus": "D:\\Duong\\vn-biodiversity-webgis\\vn-biodiversity-webgis-LLM-Training\\artifacts\\pretraining\\corpus-v2",
+  "counts": {
+    "train": {
+      "documents": 7506,
+      "characters": 3040894,
+      "page_boilerplate": 300
+    },
+    "validation": {
+      "documents": 7418,
+      "characters": 4207218,
+      "page_boilerplate": 135
+    },
+    "test": {
+      "documents": 1344,
+      "characters": 537816,
+      "page_boilerplate": 58
+    }
+  },
+  "cross_partition_entity_leakage": [],
+  "flagged_documents": 493,
+  "status": "review_required",
+  "limitations": [
+    "Automated checks do not validate scientific claims or grant rights.",
+    "A human must inspect flagged records and representative clean records."
+  ]
+}

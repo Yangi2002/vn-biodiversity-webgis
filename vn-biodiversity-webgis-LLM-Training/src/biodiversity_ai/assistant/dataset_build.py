@@ -51,6 +51,7 @@ class DatasetBuildConfig:
     crossref_workers: int = 1
     crossref_delay_seconds: float = 1.0
     crossref_mailto: str | None = None
+    evaluate_test: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +64,7 @@ class DatasetBuildSummary:
     api_failures: tuple[dict[str, str], ...]
     rejected_entities: tuple[str, ...]
     validation: dict[str, object]
-    test: dict[str, object]
+    test: dict[str, object] | None
     output_directory: str
 
 
@@ -113,6 +114,7 @@ def build_real_dataset(config: DatasetBuildConfig) -> DatasetBuildSummary:
         output_root=config.output_root,
         split_seed=config.split_seed,
         evaluation_example_limit=config.evaluation_example_limit,
+        evaluate_test=config.evaluate_test,
     )
     if result.output_directory is None:
         raise RuntimeError("Dataset workflow did not create an output directory.")
@@ -126,7 +128,7 @@ def build_real_dataset(config: DatasetBuildConfig) -> DatasetBuildSummary:
         api_failures=(*gbif_failures, *literature_failures),
         rejected_entities=result.rejected_entity_ids,
         validation=_evaluation_dict(result.validation_report),
-        test=_evaluation_dict(result.test_report),
+        test=_evaluation_dict(result.test_report) if result.test_report is not None else None,
         output_directory=str(result.output_directory.resolve()),
     )
     _write_build_reports(result, summary)

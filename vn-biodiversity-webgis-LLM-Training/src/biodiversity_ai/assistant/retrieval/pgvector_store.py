@@ -155,6 +155,7 @@ class PgVectorStore:
               AND embedding_model = %s
               AND (%s::text IS NULL OR partition = %s)
               AND visibility = ANY(%s)
+              AND (%s::text IS NULL OR entity_id = %s)
             ORDER BY CASE WHEN
                 (length(metadata->>'vietnamese_name') >= 3 AND
                  strpos(lower(%s), lower(metadata->>'vietnamese_name')) > 0)
@@ -166,13 +167,35 @@ class PgVectorStore:
             """
         ).format(table=table)
         vector = Vector(query_vector)
+        visibilities = list(allowed_visibilities)
+        entity_id = None
+        if question:
+            from biodiversity_ai.assistant.entity_matching import resolve_entities
+
+            with psycopg.connect(self._settings.dsn, connect_timeout=5) as connection:
+                connection.execute("SET TRANSACTION READ ONLY")
+                connection.execute("SET LOCAL statement_timeout = '10000ms'")
+                rows = connection.execute(sql.SQL(
+                    "SELECT DISTINCT entity_id, jsonb_build_object("
+                    "'scientific_name', metadata->>'scientific_name', "
+                    "'vietnamese_name', metadata->>'vietnamese_name') FROM {} "
+                    "WHERE dataset_version = %s AND embedding_model = %s "
+                    "AND (%s::text IS NULL OR partition = %s) AND visibility = ANY(%s)"
+                ).format(table), (self._collection.dataset_version,
+                    self._collection.embedding_model, partition, partition, visibilities)).fetchall()
+            entities = resolve_entities(question, rows)
+            if len(entities) != 1:
+                return ()
+            entity_id = entities[0]
         params = (
             vector,
             self._collection.dataset_version,
             self._collection.embedding_model,
             partition,
             partition,
-            list(allowed_visibilities),
+            visibilities,
+            entity_id,
+            entity_id,
             question,
             question,
             vector,

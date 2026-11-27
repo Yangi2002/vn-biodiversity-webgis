@@ -1,0 +1,39 @@
+{
+  "status": "ready_for_training",
+  "training_policy": "lexically_supported_v2",
+  "prompt_version": "stac-evidence-history-v1",
+  "context_length": 512,
+  "tokenizer_sha256": "3044b76f0dd6346e874ccfe63f5587f3cfba01f7130fdc506b28c2daecec492e",
+  "inputs": {
+    "train": "954c5397a2c8088da14c21894a82ca473f609adc1fe6e20f3cc30be1df191841",
+    "validation": "7f547378df9b3665123ae0333372e8cb306eb5d66f375dedce91668759869cbe"
+  },
+  "output_sha256": {
+    "train": "18b814b4ee53b2f60b901d5ce8f548bab34f2ab39ee7bcc0b5dd8979de0bfb85",
+    "validation": "c3b03f9c7f752119b3e20b65353eb3fbaa640ce5ece048c41420d18061995ad6"
+  },
+  "counts": {
+    "train:excluded:question_source_entity_name_requires_review": 5,
+    "train:excluded:noise_requires_review": 8,
+    "train:excluded:unapproved_or_empty": 49,
+    "train:excluded:answer_not_lexically_supported_requires_review": 1,
+    "train:single": 1089,
+    "train:excluded_long:single": 29,
+    "train:followup": 308,
+    "train:excluded_long:followup": 10,
+    "train:entity_switch": 103,
+    "train:no_evidence": 105,
+    "train:wrong_entity": 105,
+    "train:excluded_long:entity_switch": 2,
+    "validation:single": 134,
+    "validation:excluded_long:single": 4,
+    "validation:followup": 4
+  },
+  "review_queue_rows": 107,
+  "test_used": false,
+  "limitations": [
+    "Screening is not scientific or intent-label approval.",
+    "Unknown evidence entity identity cannot be verified automatically.",
+    "Synthetic negatives do not prove learned refusal."
+  ]
+}

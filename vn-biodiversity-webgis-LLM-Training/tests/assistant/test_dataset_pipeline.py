@@ -67,6 +67,7 @@ def test_research_workflow_rejects_invalid_entities_and_runs_final_test(
         providers=("PostgreSQL",),
         output_root=tmp_path,
         split_seed="workflow-test",
+        evaluate_test=True,
     )
 
     assert result.quality.checked_records == 13
@@ -79,6 +80,14 @@ def test_research_workflow_rejects_invalid_entities_and_runs_final_test(
     assert result.validation_report.recall_at_k == 1.0
     assert result.test_report.evaluated_examples > 0
     assert result.test_report.recall_at_k == 1.0
+
+
+def test_research_workflow_does_not_open_test_by_default():
+    result = run_research_workflow(
+        tuple(_raw_species_record(index) for index in range(12)),
+        version="sealed-test", source_snapshot="fixture", providers=("PostgreSQL",),
+    )
+    assert result.test_report is None
 
 
 def _species_record(index: int) -> NormalizedSpeciesRecord:

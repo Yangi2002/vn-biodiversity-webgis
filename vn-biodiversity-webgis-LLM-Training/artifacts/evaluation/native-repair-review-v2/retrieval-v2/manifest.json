@@ -1,0 +1,19 @@
+{
+  "strategy": "entity_section_bm25_v2",
+  "partition": "validation",
+  "evaluation_labels": "invalidated_requires_review",
+  "input_sha256": "c96cbe6a118281e60751e49859b5d1a9c2ce90e8d3c476adc2ecd80c3d849903",
+  "predictions_sha256": "da08789d74efa61be3e15c99fe4e5de9bbf0998362748b96534822fd4c01cc89",
+  "documents_sha256": "85355d1a7ceb1ea88a1a61947fc0bc967e4eb5ea6d304b6b2ecd59f852f00170",
+  "tokenizer_sha256": "3044b76f0dd6346e874ccfe63f5587f3cfba01f7130fdc506b28c2daecec492e",
+  "context_length": 512,
+  "answer_budget": 128,
+  "gold_used_for_selection": false,
+  "limitations": [
+    "Exact name/section constrained BM25; not a dense/hybrid benchmark.",
+    "Unknown/ambiguous names or unsupported intents produce empty evidence.",
+    "Prefix snippets may omit relevant claims; scientific verification remains manual.",
+    "History is supplied context, not a backend memory integration test.",
+    "Original reference citations are diagnostic metadata, not retrieved gold labels."
+  ]
+}

@@ -35,7 +35,7 @@ class ResearchWorkflowResult:
     splits: DatasetSplits
     manifest: DatasetManifest
     validation_report: EvaluationReport
-    test_report: EvaluationReport
+    test_report: EvaluationReport | None
     output_directory: Path | None
 
 
@@ -51,6 +51,7 @@ def run_research_workflow(
     split_seed: str = "vn-biodiversity-v1",
     retrieval_limit: int = 5,
     evaluation_example_limit: int | None = None,
+    evaluate_test: bool = False,
 ) -> ResearchWorkflowResult:
     """Run steps 3-11; extraction and API calls remain explicit caller concerns."""
 
@@ -96,7 +97,7 @@ def run_research_workflow(
             splits.test,
             retrieval_limit=retrieval_limit,
             example_limit=evaluation_example_limit,
-        ),
+        ) if evaluate_test else None,
         output_directory=output_directory,
     )
 

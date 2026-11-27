@@ -16,7 +16,10 @@ export interface AssistantBotAnswer {
 
 @Injectable()
 export class AssistantBotService {
-  async answer(question: string): Promise<AssistantBotAnswer> {
+  async answer(question: string, history: string[] = []): Promise<AssistantBotAnswer> {
+    if (!Array.isArray(history) || history.length > 6 || history.some(item => typeof item !== 'string' || item.length > 2000)) {
+      throw new BadRequestException('Invalid conversation history');
+    }
     if (typeof question !== 'string' || !question.trim() || question.length > 2000) {
       throw new BadRequestException('Question must contain 1 to 2000 characters');
     }
@@ -36,7 +39,7 @@ export class AssistantBotService {
       const response = await fetch(new URL('/internal/answer', base), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Stac-Key': key },
-        body: JSON.stringify({ question: question.trim(), timeout_seconds: budgetSeconds }),
+        body: JSON.stringify({ question: question.trim(), history, timeout_seconds: budgetSeconds }),
         signal,
       });
       if (response.status === 429) {

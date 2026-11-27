@@ -82,6 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 crossref_workers=args.crossref_workers,
                 crossref_delay_seconds=args.crossref_delay,
                 crossref_mailto=args.crossref_mailto,
+                evaluate_test=args.evaluate_test,
             )
         )
         _print_json(asdict(summary))
@@ -232,6 +233,8 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument("--crossref-workers", type=int, default=1)
     build.add_argument("--crossref-delay", type=float, default=1.0)
     build.add_argument("--crossref-mailto")
+    build.add_argument("--evaluate-test", action="store_true",
+                       help="Explicitly open final test; omitted while preparing/tuning datasets.")
 
     embed = commands.add_parser(
         "embed-corpus",

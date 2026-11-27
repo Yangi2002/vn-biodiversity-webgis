@@ -1,0 +1,23 @@
+{
+  "model_id": "stac-bot",
+  "initialization": "train_partition_only",
+  "corpus_review": "automated_quality_for_tokenizer_only",
+  "corpus_output_sha256": {
+    "train": "d40c3a584cc87d2250fa11e0ba3bb6fe0f4ed0281a4c8862637c31d33a7d96e0",
+    "validation": "fe4ca15f62a96209be72339ad62add91a789ff03a81fc7746acc3cfa7422b592",
+    "test": "eda7518ad3f7176a8cd6b84d3fa2436c93f32261dfa1d639b019b9c5c50e70ae"
+  },
+  "config_sha256": "808e99eb90522d74cda285ecc134efa0367e216a0b366a54abd36e6eb12cd84b",
+  "vocab_size": 16000,
+  "partition_counts": {
+    "train": {
+      "documents": 7206,
+      "tokens": 783398
+    },
+    "validation": {
+      "documents": 7283,
+      "tokens": 1115706
+    }
+  },
+  "tokenizer_sha256": "3044b76f0dd6346e874ccfe63f5587f3cfba01f7130fdc506b28c2daecec492e"
+}

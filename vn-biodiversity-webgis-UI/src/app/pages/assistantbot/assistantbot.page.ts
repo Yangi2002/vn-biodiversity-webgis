@@ -6,6 +6,8 @@ import { SiteHeaderComponent } from '../../shared/components/site-header/site-he
 import { HttpApiService } from '../../core/api/http-api.service';
 import { AdminAuthService } from '../../data-access/services/auth/admin-auth.service';
 interface Answer {
+  details?: { title: string; content: string; source_number: number }[];
+  sources?: { number: number; title: string; url: string | null; project_url?: string | null }[];
   answer: string;
   model_version: string;
   finish_reason: string;
@@ -45,6 +47,23 @@ interface Turn {
               <div class="answer">
                 <strong>STACBOT · v{{ result.model_version }}</strong>
                 <p>{{ result.answer }}</p>
+                @if (result.details?.length) {
+                  <details><summary>Thông tin từ hồ sơ loài</summary>
+                    @for (detail of result.details; track $index) {
+                      <h3>{{ detail.title }} [{{ detail.source_number }}]</h3><p>{{ detail.content }}</p>
+                    }
+                  </details>
+                }
+                @if (result.sources?.length) {
+                  <details><summary>Tài liệu đã truy xuất</summary><ul>
+                    @for (source of result.sources; track source.number) {
+                      <li>[{{ source.number }}] {{ source.title }}
+                        @if (source.project_url; as projectUrl) { <a [routerLink]="projectUrl">Hồ sơ WebGIS</a> }
+                        @if (safeUrl(source.url); as url) { <a [href]="url" target="_blank" rel="noopener noreferrer">Nguồn gốc</a> }
+                      </li>
+                    }
+                  </ul></details>
+                }
                 @if (result.finish_reason === 'token_limit') {
                   <p>Phản hồi đã chạm giới hạn độ dài.</p>
                 }
@@ -282,6 +301,7 @@ export class AssistantBotPage {
   protected readonly busy = signal(false);
   protected question = '';
   protected safeUrl(value: string | null): string | null {
+    if (value?.startsWith('/api/species/') && !value.includes('\\')) return value;
     try {
       return value && ['http:', 'https:'].includes(new URL(value).protocol) ? value : null;
     } catch {
@@ -303,7 +323,7 @@ export class AssistantBotPage {
         items.map((item, i) => (i === index ? { ...item, ...patch } : item)),
       );
     this.api
-      .post<Answer>('assistant-bot/answer', { question })
+      .post<Answer>('assistant-bot/answer', { question, history: this.turns().slice(0, index).filter(turn => turn.result).slice(-6).map(turn => turn.question) })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (result) => {
