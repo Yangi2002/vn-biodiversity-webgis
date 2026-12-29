@@ -1,4 +1,3 @@
-import { VIETNAM_OCCURRENCE, VIETNAM_REGION } from '../occurrence/vietnam-scope';
 import { compareRegions, type ComparisonRow } from './comparison';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -58,31 +57,37 @@ const IUCN_CATEGORY_LABELS: Record<string, string> = {
 export class StatsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  private readonly summarySql = `
+    WITH unique_records AS (
+      SELECT DISTINCT ON (gbif_occurrence_key) region, observed_year, has_image, has_geospatial_issue, missing_date
+      FROM filtered_occurrences ORDER BY gbif_occurrence_key
+    )
+    SELECT (SELECT count(*) FROM (SELECT DISTINCT source_table, species_id FROM filtered_occurrences) species) AS total_species,
+      count(*) AS total_occurrences, count(DISTINCT region) AS total_regions,
+      min(observed_year) AS earliest_observed_year, max(observed_year) AS latest_observed_year,
+      count(*) FILTER (WHERE has_image) AS image_count,
+      count(*) FILTER (WHERE NOT has_geospatial_issue) AS valid_coordinates,
+      count(*) FILTER (WHERE has_geospatial_issue) AS geospatial_issues,
+      count(*) FILTER (WHERE missing_date) AS missing_observed_date,
+      count(*) FILTER (WHERE has_image) AS with_images,
+      count(*) FILTER (WHERE NOT has_image) AS without_images
+    FROM unique_records`;
+
   async getSummary(query: StatsDashboardQueryDto): Promise<StatsSummary> {
     const { params, baseCte } = this.buildScope(query);
-    const [summaryRow] = await this.prisma.$queryRawUnsafe<StatsRow[]>(`${baseCte}
-      SELECT
-        count(DISTINCT source_table || ':' || species_id) AS total_species,
-        count(DISTINCT gbif_occurrence_key) AS total_occurrences,
-        count(DISTINCT region) FILTER (WHERE region IS NOT NULL AND region <> '') AS total_regions,
-        min(observed_year) FILTER (WHERE observed_year IS NOT NULL) AS earliest_observed_year,
-        max(observed_year) FILTER (WHERE observed_year IS NOT NULL) AS latest_observed_year,
-        count(DISTINCT gbif_occurrence_key) FILTER (WHERE image_url IS NOT NULL AND image_url <> '') AS image_count
-      FROM filtered_occurrences`, ...params);
+    const [summaryRow] = await this.prisma.$queryRawUnsafe<StatsRow[]>(`${baseCte} SELECT * FROM (${this.summarySql}) summary`, ...params);
 
     return this.mapSummary(summaryRow);
   }
 
   async getRegionOptions() {
-    const rows = await this.prisma.$queryRawUnsafe<{ region: string }[]>(`
-      SELECT DISTINCT ${VIETNAM_REGION} AS region
-      FROM gbif_occurrences o
-      WHERE latitude BETWEEN 8.2 AND 23.5 AND longitude BETWEEN 102.1 AND 109.7
-        AND ${VIETNAM_OCCURRENCE}
-        AND ${VIETNAM_REGION} IS NOT NULL
+    const rows = await this.prisma.$queryRaw<{ region: string }[]>`
+      SELECT DISTINCT o.region
+      FROM webgis_occurrence_scope o
+      WHERE o.region IS NOT NULL
         AND EXISTS (SELECT 1 FROM species_gbif_occurrence_matches m WHERE m.gbif_occurrence_key = o.gbif_occurrence_key)
       ORDER BY region
-    `);
+    `;
     return rows.map(row => row.region);
   }
 
@@ -139,9 +144,13 @@ export class StatsRepository {
       ),
       totals AS (
         SELECT region, count(DISTINCT gbif_occurrence_key) AS selected_total, count(DISTINCT species_key) AS species_count
-        FROM matches GROUP BY region
+        FROM selected_records
+        WHERE cardinality($15::text[]) = 0 OR species_key = ANY($15::text[])
+        GROUP BY region
       )
       SELECT a.region, a.region_total, s.species_key, s.name,
+        (SELECT count(*) FROM candidates) AS available_species,
+        (SELECT count(*) FROM region_totals) AS available_regions,
         coalesce(t.selected_total, 0) AS selected_total, coalesce(t.species_count, 0) AS species_count,
         coalesce(c.occurrence_count, 0) AS occurrence_count
       FROM selected_areas a CROSS JOIN selected_species s
@@ -157,7 +166,7 @@ export class StatsRepository {
       filters.hasImage, filters.search, filters.reserveId, query.className ?? '', query.order ?? '',
       query.family ?? '', query.genus ?? '', query.qualityGrade ?? '',
       query.regions ?? [], query.section === 'comparison' ? [] : query.speciesKeys ?? []];
-    return { filters, params, baseCte: this.buildBaseCte(filters.sourceGroup) };
+    return { filters, params, baseCte: this.buildBaseCte(filters.sourceGroup, filters.section) };
   }
 
   async getDashboard(query: StatsDashboardQueryDto): Promise<StatsDashboard> {
@@ -171,30 +180,18 @@ export class StatsRepository {
     // Reuse the same filtered GBIF records for every panel on the page.
     const panels = {
       comparison: section === 'comparison' ? this.comparisonSql() : null,
-      summary: `
-        SELECT
-          count(DISTINCT source_table || ':' || species_id) AS total_species,
-          count(DISTINCT gbif_occurrence_key) AS total_occurrences,
-          count(DISTINCT region) FILTER (WHERE region IS NOT NULL AND region <> '') AS total_regions,
-          min(observed_year) FILTER (WHERE observed_year IS NOT NULL) AS earliest_observed_year,
-          max(observed_year) FILTER (WHERE observed_year IS NOT NULL) AS latest_observed_year,
-          count(DISTINCT gbif_occurrence_key) FILTER (WHERE image_url IS NOT NULL AND image_url <> '') AS image_count,
-          count(DISTINCT gbif_occurrence_key) FILTER (
-            WHERE latitude IS NOT NULL AND longitude IS NOT NULL AND coalesce(has_geospatial_issue, false) = false
-          ) AS valid_coordinates,
-          count(DISTINCT gbif_occurrence_key) FILTER (WHERE coalesce(has_geospatial_issue, false) = true) AS geospatial_issues,
-          count(DISTINCT gbif_occurrence_key) FILTER (WHERE observed_date IS NULL OR observed_date = '') AS missing_observed_date,
-          count(DISTINCT gbif_occurrence_key) FILTER (WHERE image_url IS NOT NULL AND image_url <> '') AS with_images,
-          count(DISTINCT gbif_occurrence_key) FILTER (WHERE image_url IS NULL OR image_url = '') AS without_images
-        FROM filtered_occurrences`,
+      summary: this.summarySql,
       speciesGroups: section === 'composition' ? `
-        SELECT
-          source_group,
-          count(DISTINCT source_table || ':' || species_id) AS species_count,
-          count(DISTINCT gbif_occurrence_key) AS occurrence_count
-        FROM filtered_occurrences
-        GROUP BY source_group
-        ORDER BY occurrence_count DESC` : null,
+        WITH species AS (
+          SELECT source_group, count(*) AS species_count
+          FROM (SELECT DISTINCT source_group, source_table, species_id FROM filtered_occurrences) species_keys
+          GROUP BY source_group
+        ), records AS (
+          SELECT source_group, count(*) AS occurrence_count
+          FROM (SELECT DISTINCT source_group, gbif_occurrence_key FROM filtered_occurrences) record_keys
+          GROUP BY source_group
+        )
+        SELECT * FROM species JOIN records USING (source_group) ORDER BY occurrence_count DESC` : null,
       years: section === 'temporal' ? `
         SELECT
           observed_year,
@@ -205,12 +202,17 @@ export class StatsRepository {
         GROUP BY observed_year
         ORDER BY observed_year` : null,
       regions: section === 'composition' ? `
-        SELECT
-          coalesce(nullif(region, ''), 'Chưa rõ tỉnh') AS region,
-          count(DISTINCT gbif_occurrence_key) AS occurrence_count,
-          count(DISTINCT source_table || ':' || species_id) AS species_count
-        FROM filtered_occurrences
-        GROUP BY coalesce(nullif(region, ''), 'Chưa rõ tỉnh')
+        WITH species AS (
+          SELECT region, count(*) AS species_count
+          FROM (SELECT DISTINCT region, source_table, species_id FROM filtered_occurrences) species_keys
+          GROUP BY region
+        ), records AS (
+          SELECT region, count(*) AS occurrence_count
+          FROM (SELECT DISTINCT region, gbif_occurrence_key FROM filtered_occurrences) record_keys
+          GROUP BY region
+        )
+        SELECT coalesce(records.region, 'Chưa rõ tỉnh') AS region, occurrence_count, species_count
+        FROM records JOIN species ON records.region IS NOT DISTINCT FROM species.region
         ORDER BY occurrence_count DESC, region` : null,
       regionYears: section === 'temporal' ? `WITH
         top_regions AS (
@@ -243,20 +245,22 @@ export class StatsRepository {
         ORDER BY species_count DESC, occurrence_count DESC, canonical_name, source_group
         ${pagination}` : null,
       basis: section === 'composition' ? `
-        SELECT coalesce(nullif(basis_of_record, ''), 'Chưa rõ') AS name,
-          count(DISTINCT gbif_occurrence_key) AS count
-        FROM filtered_occurrences
+        SELECT coalesce(nullif(basis_of_record, ''), 'Chưa rõ') AS name, count(*) AS count
+        FROM (SELECT DISTINCT gbif_occurrence_key, basis_of_record FROM filtered_occurrences) records
         GROUP BY coalesce(nullif(basis_of_record, ''), 'Chưa rõ')
         ORDER BY count DESC, name` : null,
       species: section === 'composition' ? `
-        SELECT source_table, species_id, max(vietnamese_name) AS vietnamese_name,
-          max(scientific_name) AS scientific_name, max(family) AS family, max(order_name) AS order_name,
-          max(source_group) AS source_group, count(DISTINCT gbif_occurrence_key) AS occurrence_count,
-          count(DISTINCT nullif(region, '')) AS region_count,
-          min(observed_year) AS earliest_observed_year, max(observed_year) AS latest_observed_year
-        FROM filtered_occurrences GROUP BY source_table, species_id
-        ORDER BY occurrence_count DESC, source_table, species_id
-        ${pagination}` : null,
+        WITH ranked AS (
+          SELECT source_table, species_id, count(*) AS occurrence_count,
+            count(DISTINCT region) AS region_count,
+            min(observed_year) AS earliest_observed_year, max(observed_year) AS latest_observed_year
+          FROM filtered_occurrences GROUP BY source_table, species_id
+          ORDER BY occurrence_count DESC, source_table, species_id
+          ${pagination}
+        )
+        SELECT ranked.*, s.vietnamese_name, s.scientific_name, s.family, s.order_name, s.source_group
+        FROM ranked JOIN eligible_species s USING (source_table, species_id)
+        ORDER BY occurrence_count DESC, source_table, species_id` : null,
       reserves: section === 'reserves' ? `
         SELECT reserve.source_id, reserve.name, reserve.reserve_type, reserve.province,
           count(DISTINCT occurrence.gbif_occurrence_key) AS occurrence_count,
@@ -359,70 +363,55 @@ export class StatsRepository {
     };
   }
 
-  private buildBaseCte(sourceGroup: string): string {
+  private buildBaseCte(sourceGroup: string, section: string): string {
     const speciesUnionSql = this.buildSpeciesUnionSql(sourceGroup);
+    const dimensions = {
+      composition: 'species_union.source_group,',
+      taxonomy: 'species_union.source_group, species_union.class_group, species_union.order_name, species_union.family, species_union.genus_name,',
+      iucn: 'species_union.source_group, species_union.genus_name, species_union.vietnamese_name, species_union.scientific_name,',
+      comparison: 'species_union.vietnamese_name, species_union.scientific_name,',
+    };
+    const columns = dimensions[section as keyof typeof dimensions] ?? '';
 
     return `
       WITH species_union AS (
         ${speciesUnionSql}
       ),
-      raw_occurrences AS (
-        SELECT *
-        FROM (
-          SELECT
-            o.gbif_occurrence_key,
-            o.latitude,
-            o.longitude,
-            o.observed_date,
-            o.stats_observed_year AS observed_year,
-            o.basis_of_record,
-            o.quality_grade,
-            o.image_url,
-            o.has_geospatial_issue,
-            ${VIETNAM_REGION} AS region,
-            m.source_table,
-            m.species_id
-          FROM species_gbif_occurrence_matches m
-          JOIN gbif_occurrences o
-            ON o.gbif_occurrence_key = m.gbif_occurrence_key
-          WHERE o.latitude BETWEEN 8.2 AND 23.5
-            AND o.longitude BETWEEN 102.1 AND 109.7
-            AND o.latitude IS NOT NULL
-            AND o.longitude IS NOT NULL
-            AND ${VIETNAM_OCCURRENCE}
-        ) occurrence_scope
-        WHERE ($1::int IS NULL OR occurrence_scope.observed_year >= $1::int)
-          AND ($2::int IS NULL OR occurrence_scope.observed_year <= $2::int)
+      eligible_species AS MATERIALIZED (
+        SELECT * FROM species_union
+        WHERE ($3::text = 'all' OR source_group = $3::text)
+          AND ($8::text = '' OR lower(trim(class_group)) = lower($8::text))
+          AND ($9::text = '' OR lower(trim(order_name)) = lower($9::text))
+          AND ($10::text = '' OR lower(trim(family)) = lower($10::text))
+          AND ($11::text = '' OR lower(trim(genus_name)) = lower($11::text))
+          AND (cardinality($14::text[]) = 0 OR source_table || ':' || species_id = ANY($14::text[]))
+      ),
+      scoped AS MATERIALIZED (
+        SELECT gbif_occurrence_key, observed_year, region, basis_of_record,
+          has_image, missing_date, has_geospatial_issue
+        FROM webgis_occurrence_scope o
+        WHERE ($1::int IS NULL OR o.observed_year >= $1::int)
+          AND ($2::int IS NULL OR o.observed_year <= $2::int)
+          AND ($4::text = 'all' OR coalesce(nullif(o.basis_of_record, ''), 'Chưa rõ') = $4::text)
+          AND ($12::text = '' OR lower(trim(o.quality_grade)) = lower($12::text))
+          AND (cardinality($13::text[]) = 0 OR o.region = ANY($13::text[]))
+          AND ($5::text = 'all' OR ($5::text = 'true' AND o.has_image) OR ($5::text = 'false' AND NOT o.has_image))
+          AND ($7::text = '' OR EXISTS (
+            SELECT 1 FROM nature_reserve_occurrence_matches r
+            WHERE r.gbif_occurrence_key = o.gbif_occurrence_key AND r.reserve_source_id = $7::text
+          ))
       ),
       filtered_occurrences AS MATERIALIZED (
         SELECT
-          raw_occurrences.*,
-          species_union.vietnamese_name,
-          species_union.scientific_name,
-          species_union.class_group,
-          species_union.family,
-          species_union.order_name,
-          species_union.genus_name,
-          species_union.source_group
-        FROM raw_occurrences
-        JOIN species_union
-          ON species_union.source_table = raw_occurrences.source_table
-         AND species_union.species_id = raw_occurrences.species_id
-        WHERE ($3::text = 'all' OR species_union.source_group = $3::text)
-          AND ($4::text = 'all' OR coalesce(nullif(raw_occurrences.basis_of_record, ''), 'Chưa rõ') = $4::text)
-          AND ($8::text = '' OR lower(trim(species_union.class_group)) = lower($8::text))
-          AND ($9::text = '' OR lower(trim(species_union.order_name)) = lower($9::text))
-          AND ($10::text = '' OR lower(trim(species_union.family)) = lower($10::text))
-          AND ($11::text = '' OR lower(trim(species_union.genus_name)) = lower($11::text))
-          AND ($12::text = '' OR lower(trim(raw_occurrences.quality_grade)) = lower($12::text))
-          AND (cardinality($13::text[]) = 0 OR coalesce(nullif(raw_occurrences.region, ''), 'Chưa rõ tỉnh') = ANY($13::text[]))
-          AND (cardinality($14::text[]) = 0 OR species_union.source_table || ':' || species_union.species_id = ANY($14::text[]))
-          AND (
-            $5::text = 'all'
-            OR ($5::text = 'true' AND raw_occurrences.image_url IS NOT NULL AND raw_occurrences.image_url <> '')
-            OR ($5::text = 'false' AND (raw_occurrences.image_url IS NULL OR raw_occurrences.image_url = ''))
-          )
-          AND (
+          ${columns}
+          o.gbif_occurrence_key, o.observed_year, o.region, o.basis_of_record,
+          o.has_image, o.missing_date, o.has_geospatial_issue, m.source_table, m.species_id
+        FROM scoped o
+        JOIN species_gbif_occurrence_matches m USING (gbif_occurrence_key)
+        JOIN eligible_species species_union
+          ON species_union.source_table = m.source_table
+         AND species_union.species_id = m.species_id
+        WHERE (
             $6::text = ''
             OR concat_ws(' ',
               species_union.species_id,
@@ -432,17 +421,8 @@ export class StatsRepository {
               species_union.family,
               species_union.order_name,
               species_union.genus_name,
-              raw_occurrences.region
+              o.region
             ) ILIKE '%' || $6::text || '%'
-          )
-          AND (
-            $7::text = ''
-            OR EXISTS (
-              SELECT 1
-              FROM nature_reserve_occurrence_matches reserve_filter
-              WHERE reserve_filter.gbif_occurrence_key = raw_occurrences.gbif_occurrence_key
-                AND reserve_filter.reserve_source_id = $7::text
-            )
           )
       )
     `;

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { MailService } from '../mail/mail.service';
 import {
   isGovernancePermission,
   isGovernanceRole,
@@ -17,6 +18,7 @@ interface UserWithPasswordRow {
   phone: string | null;
   passwordHash: string;
   isActive: boolean;
+  emailVerifiedAt: Date | null;
   roles: string[];
   permissions: string[];
 }
@@ -57,7 +59,7 @@ interface RolePermissionRow {
 
 @Injectable()
 export class AuthRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly mail: MailService) {}
 
   async findUserByEmail(email: string): Promise<UserWithPasswordRow | null> {
     const rows = await this.prisma.$queryRaw<UserWithPasswordRow[]>`
@@ -70,6 +72,7 @@ export class AuthRepository {
         u.phone,
         u.password_hash AS "passwordHash",
         u.is_active AS "isActive",
+        u.email_verified_at AS "emailVerifiedAt",
         COALESCE(array_agg(DISTINCT ur.role_code) FILTER (WHERE ur.role_code IS NOT NULL), '{}') AS roles,
         COALESCE(array_agg(DISTINCT grp.permission_code) FILTER (WHERE grp.permission_code IS NOT NULL), '{}') AS permissions
       FROM app_users u
@@ -94,6 +97,7 @@ export class AuthRepository {
         u.phone,
         u.password_hash AS "passwordHash",
         u.is_active AS "isActive",
+        u.email_verified_at AS "emailVerifiedAt",
         COALESCE(array_agg(DISTINCT ur.role_code) FILTER (WHERE ur.role_code IS NOT NULL), '{}') AS roles,
         COALESCE(array_agg(DISTINCT grp.permission_code) FILTER (WHERE grp.permission_code IS NOT NULL), '{}') AS permissions
       FROM app_users u
@@ -135,6 +139,7 @@ export class AuthRepository {
           phone,
           password_hash AS "passwordHash",
           is_active AS "isActive",
+          email_verified_at AS "emailVerifiedAt",
           ARRAY[]::text[] AS roles,
           ARRAY[]::text[] AS permissions
       `;
@@ -158,7 +163,8 @@ export class AuthRepository {
 
   async updateProfile(userId: string, input: ProfileInput) {
     if (input.passwordHash) {
-      await this.prisma.$executeRaw`
+      await this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`
         UPDATE app_users
         SET
           email = ${input.email},
@@ -170,6 +176,10 @@ export class AuthRepository {
           updated_at = NOW()
         WHERE user_id = ${userId}::uuid
       `;
+      await tx.$executeRaw`UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id=${userId}::uuid`;
+      await tx.$executeRaw`UPDATE account_email_tokens SET used_at=now() WHERE user_id=${userId}::uuid AND used_at IS NULL`;
+      await this.mail.enqueue(input.email, 'password-changed', {}, tx);
+      });
     } else {
       await this.prisma.$executeRaw`
         UPDATE app_users
@@ -220,6 +230,7 @@ export class AuthRepository {
         u.phone,
         u.password_hash AS "passwordHash",
         u.is_active AS "isActive",
+        u.email_verified_at AS "emailVerifiedAt",
         COALESCE(array_agg(DISTINCT ur.role_code) FILTER (WHERE ur.role_code IS NOT NULL), '{}') AS roles,
         COALESCE(array_agg(DISTINCT grp.permission_code) FILTER (WHERE grp.permission_code IS NOT NULL), '{}') AS permissions
       FROM auth_sessions s

@@ -1,4 +1,5 @@
 export class UpdateProfileDto {
+  currentPassword?: string;
   displayName?: string;
   email?: string;
   birthDate?: string;

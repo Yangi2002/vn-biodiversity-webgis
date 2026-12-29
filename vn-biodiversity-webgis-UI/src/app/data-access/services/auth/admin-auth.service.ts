@@ -1,3 +1,4 @@
+import { WebgisReadCache } from '../../../core/api/read-cache.interceptor';
 import { isPlatformBrowser } from '@angular/common';
 import { Injectable, PLATFORM_ID, inject } from '@angular/core';
 import { finalize, type Observable, shareReplay, tap } from 'rxjs';
@@ -22,6 +23,7 @@ const AUTH_USER_KEY = 'vn_biodiversity_admin_user';
 })
 export class AdminAuthService {
   private readonly api = inject(HttpApiService);
+  private readonly readCache = inject(WebgisReadCache);
   private readonly platformId = inject(PLATFORM_ID);
   private refreshRequest: Observable<AuthResponse> | null = null;
 
@@ -34,9 +36,13 @@ export class AdminAuthService {
   }
 
   register(request: RegisterRequest) {
-    return this.api.post<AuthResponse>(API_ENDPOINTS.authRegister, request).pipe(
-      tap((response) => this.storeSession(response)),
-    );
+    return this.api.post<{ success: boolean; message: string }>(API_ENDPOINTS.authRegister, request);
+  }
+
+  emailAction(action: string, request: object) {
+    const endpoint = ({ 'verify-email': API_ENDPOINTS.authVerifyEmail, 'reset-password': API_ENDPOINTS.authResetPassword,
+      'forgot-password': API_ENDPOINTS.authForgotPassword, 'resend-verification': API_ENDPOINTS.authResendVerification } as Record<string, string>)[action];
+    return this.api.post<{ success: boolean; message?: string }>(endpoint, request);
   }
 
   refreshSession() {
@@ -60,6 +66,7 @@ export class AdminAuthService {
       return;
     }
 
+    this.readCache.clear();
     localStorage.removeItem(AUTH_TOKEN_KEY);
     localStorage.removeItem(AUTH_REFRESH_TOKEN_KEY);
     localStorage.removeItem(AUTH_USER_KEY);
@@ -156,6 +163,7 @@ export class AdminAuthService {
       return;
     }
 
+    this.readCache.clear();
     localStorage.setItem(AUTH_TOKEN_KEY, response.accessToken);
     localStorage.setItem(AUTH_REFRESH_TOKEN_KEY, response.refreshToken);
     localStorage.setItem(AUTH_USER_KEY, JSON.stringify(response.user));

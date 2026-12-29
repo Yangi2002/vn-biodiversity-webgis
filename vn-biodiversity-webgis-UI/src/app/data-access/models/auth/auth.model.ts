@@ -42,6 +42,7 @@ export interface RegisterRequest {
 }
 
 export interface UpdateProfileRequest {
+  currentPassword?: string;
   displayName: string;
   email: string;
   birthDate: string;

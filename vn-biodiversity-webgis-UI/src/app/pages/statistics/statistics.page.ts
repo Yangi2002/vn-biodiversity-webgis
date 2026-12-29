@@ -1,3 +1,4 @@
+import type { Subscription } from 'rxjs';
 import { SpeciesService } from '../../data-access/services/species.service';
 import type { SpeciesSearchItem } from '../../data-access/models/species.model';
 import type { Estimate } from '../../data-access/models/stats.model';
@@ -74,6 +75,7 @@ export class StatisticsPage {
   private readonly platformId = inject(PLATFORM_ID);
   private readonly isBrowser = isPlatformBrowser(this.platformId);
   private loadRequestId = 0;
+  private dashboardRequest?: Subscription;
 
   readonly dashboard = signal<StatsDashboard | null>(null);
   readonly isLoading = signal(true);
@@ -92,6 +94,16 @@ export class StatisticsPage {
   readonly species = signal<SpeciesSearchItem[]>([]);
   readonly speciesOptions = signal<SpeciesSearchItem[]>([]);
   readonly speciesMessage = signal('');
+  readonly speciesPage = signal(1);
+  readonly speciesTotalPages = signal(1);
+  readonly speciesTotal = signal(0);
+  readonly speciesBusy = signal(false);
+  readonly speciesPanelOpen = signal(false);
+  private speciesRequest?: Subscription;
+  readonly comparisonMetric = signal<'count' | 'share' | 'presence'>('count');
+  readonly showIntervals = signal(false);
+  readonly appliedComparison = signal('');
+  readonly appliedManualSpecies = signal(false);
   readonly rank = signal<NonNullable<StatsDashboardQueryDto['rank']>>('order');
   readonly rankNames = { class: 'Lớp', order: 'Bộ', family: 'Họ', genus: 'Chi' };
   readonly page = signal(1);
@@ -198,15 +210,30 @@ export class StatisticsPage {
     this.isLoading.set(false);
   }
 
-  findSpecies() {
+  findSpecies(page = 1) {
+    this.speciesPanelOpen.set(true);
+    this.speciesRequest?.unsubscribe();
     this.speciesMessage.set('');
-    this.speciesService.search({ q: this.speciesTerm, limit: 24 }).pipe(takeUntilDestroyed(this.destroyRef))
+    this.speciesBusy.set(true);
+    this.speciesRequest = this.speciesService.search({
+      q: this.speciesTerm, limit: 24, page,
+      sourceTable: this.sourceGroup() === 'all' || this.sourceGroup() === 'protista' ? undefined : this.sourceGroup() + '_db_vn',
+      kingdom: this.sourceGroup() === 'protista' ? 'protista' : undefined,
+      className: this.filters.className, order: this.filters.order, family: this.filters.family, genus: this.filters.genus,
+    }).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: result => {
+          this.speciesPage.set(result.page);
+          this.speciesTotalPages.set(result.totalPages);
+          this.speciesTotal.set(result.total);
+          this.speciesBusy.set(false);
           this.speciesOptions.set(result.items);
           if (!result.items.length) this.speciesMessage.set('Không tìm thấy loài.');
         },
-        error: () => this.speciesMessage.set('Không tải được danh sách loài.'),
+        error: () => {
+          this.speciesBusy.set(false);
+          this.speciesMessage.set('Không tải được danh sách loài.');
+        },
       });
   }
 
@@ -235,6 +262,29 @@ export class StatisticsPage {
     }
   }
 
+  toggleComparisonSpecies(item: SpeciesSearchItem, selected: boolean) {
+    if (selected) this.addSpecies(this.speciesKey(item));
+    else this.removeSpecies(item);
+  }
+
+  isSpeciesSelected(item: SpeciesSearchItem) {
+    return this.species().some(row => this.speciesKey(row) === this.speciesKey(item));
+  }
+
+  cellLabel(cell: Estimate) {
+    if (!cell.total) return 'Không có mẫu';
+    if (this.comparisonMetric() === 'presence') return cell.count ? 'Có ghi nhận' : 'Chưa ghi nhận';
+    if (this.comparisonMetric() === 'share') return cell.percent! < 0.1 && cell.percent! > 0 ? '<0.1%' : cell.percent!.toFixed(1) + '%';
+    return cell.count.toLocaleString('vi-VN');
+  }
+
+  comparisonColor(cell: Estimate) {
+    if (!cell.total || !cell.count) return 'transparent';
+    const strength = this.comparisonMetric() === 'share' ? Math.min(1, cell.percent! / 15) :
+      this.comparisonMetric() === 'presence' ? 0.5 : Math.min(1, Math.log10(cell.count + 1) / 4);
+    return 'rgba(31, 122, 78, ' + (0.08 + strength * 0.26) + ')';
+  }
+
   comparisonName(item: { key: string; name: string }) {
     if (item.name && item.name !== item.key && !item.key.endsWith(':' + item.name)) {
       return item.name;
@@ -258,8 +308,19 @@ export class StatisticsPage {
     this.errorMessage.set(null);
     const requestId = ++this.loadRequestId;
     const appliedSourceGroup = this.sourceGroup();
+    const manual = this.species().length > 0;
+    const scope = [
+      this.resolveGroupLabel(appliedSourceGroup),
+      ...this.taxonomyFilters.filter(field => this.filters[field.key]).map(field => field.label + ' ' + this.filters[field.key]),
+      this.yearFrom() || this.yearTo() ? 'Năm ' + (this.yearFrom() || 'đầu dữ liệu') + ' – ' + (this.yearTo() || 'mới nhất') : 'Toàn bộ thời gian',
+      this.reserveName(),
+      this.basisOfRecord() !== 'all' ? this.basisLabel(this.basisOfRecord()) : '',
+      this.hasImage() === 'true' ? 'Có ảnh' : this.hasImage() === 'false' ? 'Chưa có ảnh' : '',
+      this.search() ? 'Từ khóa “' + this.search() + '”' : '',
+    ].filter(Boolean).join(' · ');
 
-    this.statsService
+    this.dashboardRequest?.unsubscribe();
+    this.dashboardRequest = this.statsService
       .getDashboard({
         ...this.filters,
         regions: this.regions(),
@@ -282,6 +343,8 @@ export class StatisticsPage {
             return;
           }
 
+          this.appliedComparison.set(scope);
+          this.appliedManualSpecies.set(manual);
           this.page.set(page);
           this.displayedSection.set(this.activeSection());
           this.dashboard.set(dashboard);

@@ -23,6 +23,7 @@ interface SpeciesSearchMeta {
 
 @Injectable()
 export class SpeciesService {
+  private readonly detailCache = new TtlCache<SpeciesDetailResult | null>(120_000, 200);
   private readonly searchCache = new TtlCache<SpeciesSearchResponse>(60_000, 240);
   private readonly searchMetaCache = new TtlCache<SpeciesSearchMeta>(120_000, 120);
 
@@ -35,42 +36,37 @@ export class SpeciesService {
     const offset = (page - 1) * limit;
     const filters = this.parseFilters(queryDto);
     const cacheKey = stableCacheKey('species:search', { catalogRevision, filters, limit, page, query });
-    const cachedResponse = this.searchCache.get(cacheKey);
+    return this.searchCache.getOrSet(cacheKey, async () => {
+      const metaCacheKey = stableCacheKey('species:search-meta', { catalogRevision, filters, query });
+      const [rawItems, meta] = await Promise.all([
+        this.speciesRepository.search(query, filters, limit, offset),
+        this.searchMetaCache.getOrSet(metaCacheKey, async () => {
+          const [total, facets] = await Promise.all([
+            this.speciesRepository.count(query, filters),
+            this.speciesRepository.facets(query, filters),
+          ]);
 
-    if (cachedResponse) {
-      return cachedResponse;
-    }
+          return { total, facets };
+        }),
+      ]);
+      const items = this.mergeDuplicateSearchItems(rawItems);
+      const totalPages = Math.max(1, Math.ceil(meta.total / limit));
 
-    const metaCacheKey = stableCacheKey('species:search-meta', { catalogRevision, filters, query });
-    const [rawItems, meta] = await Promise.all([
-      this.speciesRepository.search(query, filters, limit, offset),
-      this.searchMetaCache.getOrSet(metaCacheKey, async () => {
-        const [total, facets] = await Promise.all([
-          this.speciesRepository.count(query, filters),
-          this.speciesRepository.facets(query, filters),
-        ]);
+      const response = {
+        items,
+        total: meta.total,
+        page,
+        limit,
+        totalPages,
+        hasPreviousPage: page > 1,
+        hasNextPage: page < totalPages,
+        query,
+        filters,
+        facets: meta.facets,
+      };
 
-        return { total, facets };
-      }),
-    ]);
-    const items = this.mergeDuplicateSearchItems(rawItems);
-    const totalPages = Math.max(1, Math.ceil(meta.total / limit));
-
-    const response = {
-      items,
-      total: meta.total,
-      page,
-      limit,
-      totalPages,
-      hasPreviousPage: page > 1,
-      hasNextPage: page < totalPages,
-      query,
-      filters,
-      facets: meta.facets,
-    };
-
-    this.searchCache.set(cacheKey, response);
-    return response;
+      return response;
+    });
   }
 
   async getPrimaryImage(sourceTable: string, speciesId: string): Promise<SpeciesImageResult> {
@@ -156,7 +152,10 @@ export class SpeciesService {
       throw new BadRequestException('Invalid species source table.');
     }
 
-    const detail = await this.speciesRepository.findDetail(sourceTable, speciesId);
+    const cacheKey = stableCacheKey('species:detail', { catalogRevision, sourceTable, speciesId });
+    const detail = await this.detailCache.getOrSet(cacheKey, () =>
+      this.speciesRepository.findDetail(sourceTable, speciesId),
+    );
 
     if (!detail) {
       throw new NotFoundException('Species detail was not found.');

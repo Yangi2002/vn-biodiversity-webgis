@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Put, Req, UseGuards, UseInterceptors } from '@nestjs/common';
+import { EmailPrivacyInterceptor } from './email-privacy.interceptor';
 import type { Request } from 'express';
 import { AuthService } from './auth.service';
 import { Permissions } from './decorators/permissions.decorator';
@@ -20,13 +21,36 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('login')
-  login(@Body() body: LoginDto) {
-    return this.authService.login(body.email, body.password);
+  login(@Body() body: LoginDto, @Req() request: Request) {
+    return this.authService.login(body.email, body.password, request.ip ?? 'unknown');
   }
 
   @Post('register')
-  register(@Body() body: RegisterDto) {
-    return this.authService.register(body);
+  @UseInterceptors(EmailPrivacyInterceptor)
+  register(@Body() body: RegisterDto, @Req() request: Request) {
+    return this.authService.register(body, request.ip ?? 'unknown');
+  }
+
+  @Post('forgot-password')
+  @UseInterceptors(EmailPrivacyInterceptor)
+  forgot(@Body() body: { email?: string }, @Req() request: Request) {
+    return this.authService.requestEmail(body, 'reset-password', request.ip ?? 'unknown');
+  }
+
+  @Post('resend-verification')
+  @UseInterceptors(EmailPrivacyInterceptor)
+  resend(@Body() body: { email?: string }, @Req() request: Request) {
+    return this.authService.requestEmail(body, 'verify-email', request.ip ?? 'unknown');
+  }
+
+  @Post('verify-email')
+  verify(@Body() body: { token?: string }, @Req() request: Request) {
+    return this.authService.verifyEmail(body.token, request.ip ?? 'unknown');
+  }
+
+  @Post('reset-password')
+  reset(@Body() body: { token?: string; password?: string; confirmPassword?: string }, @Req() request: Request) {
+    return this.authService.resetPassword(body, request.ip ?? 'unknown');
   }
 
   @Post('refresh')

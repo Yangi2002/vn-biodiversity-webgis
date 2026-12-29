@@ -32,6 +32,9 @@
             <label><input name="gender" type="radio" value="female" [(ngModel)]="form.gender" /> Nữ</label>
             <label><input name="gender" type="radio" value="" [(ngModel)]="form.gender" /> Không cung cấp</label>
           </fieldset>
+          <label class="full-width">Mật khẩu hiện tại (khi đổi email hoặc mật khẩu)
+            <input name="currentPassword" type="password" [(ngModel)]="form.currentPassword" autocomplete="current-password" />
+          </label>
           <label>Mật khẩu mới
             <input name="password" type="password" [(ngModel)]="form.password" autocomplete="new-password" minlength="8" placeholder="Để trống nếu không đổi" />
           </label>

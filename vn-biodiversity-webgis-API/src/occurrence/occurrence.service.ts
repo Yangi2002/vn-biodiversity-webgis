@@ -27,16 +27,17 @@ export interface OccurrenceOverviewFilters {
 
 @Injectable()
 export class OccurrenceService {
+  private readonly sensitiveCache = new TtlCache<boolean>(120_000, 300);
   private readonly overviewCache = new TtlCache<OccurrenceMapOverview>(120_000, 60);
   private readonly cellDetailCache = new TtlCache<OccurrenceCellDetail>(300_000, 300);
-  private readonly speciesOccurrenceCache = new TtlCache<SpeciesOccurrenceMap>(30_000, 300);
+  private readonly speciesOccurrenceCache = new TtlCache<SpeciesOccurrenceMap>(60_000, 80);
 
   constructor(private readonly occurrenceRepository: OccurrenceRepository) {}
 
   getMapOverview(query: OccurrenceOverviewQueryDto): Promise<OccurrenceMapOverview> {
     const gridSize = this.parseGridSize(query.gridSize);
     const filters = this.parseFilters(query);
-    const cacheKey = stableCacheKey('occurrence:overview', { filters, gridSize });
+    const cacheKey = stableCacheKey('occurrence:overview', { catalogRevision, filters, gridSize });
 
     return this.overviewCache.getOrSet(cacheKey, () => this.occurrenceRepository.getMapOverview(gridSize, filters));
   }
@@ -85,7 +86,7 @@ export class OccurrenceService {
 
     const limit = this.parseLimit(query.limit);
     const cacheKey = stableCacheKey('occurrence:species', {
-      aliasVersion: 1,
+      catalogRevision,
       basisOfRecord,
       imageMode,
       limit,
@@ -96,17 +97,20 @@ export class OccurrenceService {
       yearTo,
     });
 
-    const result = await this.speciesOccurrenceCache.getOrSet(cacheKey, () =>
-      this.occurrenceRepository.getSpeciesOccurrences(sourceTable, speciesId, {
-        basisOfRecord,
-        imageMode,
-        limit,
-        region,
-        yearFrom,
-        yearTo,
-      }),
-    );
-    const sensitive = await this.occurrenceRepository.isSensitive(sourceTable, speciesId);
+    const [result, sensitive] = await Promise.all([
+      this.speciesOccurrenceCache.getOrSet(cacheKey, () =>
+        this.occurrenceRepository.getSpeciesOccurrences(sourceTable, speciesId, {
+          basisOfRecord,
+          imageMode,
+          limit,
+          region,
+          yearFrom,
+          yearTo,
+        }),
+      ),
+      this.sensitiveCache.getOrSet(stableCacheKey('sensitive', { catalogRevision, sourceTable, speciesId }), () =>
+        this.occurrenceRepository.isSensitive(sourceTable, speciesId)),
+    ]);
     if (fullView && !sensitive) return result;
     return {
       ...result,

@@ -1,4 +1,5 @@
-﻿import { isPlatformBrowser } from '@angular/common';
+import type { Subscription } from 'rxjs';
+import { isPlatformBrowser } from '@angular/common';
 import {
   AfterViewInit,
   Component,
@@ -132,7 +133,11 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
   private vietnamProvinceFeatures: VietnamProvinceFeature[] = [];
   private layerControl?: Leaflet.Control.Layers;
   private readonly cellLayers = new Map<string, Leaflet.Polygon>();
-  private readonly cellDetailCache = new Map<string, OccurrenceCellDetail>();
+  private overviewRequest?: Subscription;
+  private cellRequest?: Subscription;
+  private appliedQuery?: OccurrenceOverviewQueryDto;
+  private readonly regionLabels = new Map<string, string>();
+  private readonly provinceBounds = new WeakMap<VietnamProvinceFeature, Leaflet.LatLngBounds>();
   private activeOverviewGridSize = DEFAULT_GRID_SIZE;
   private pendingOverviewGridSize?: number;
   private zoomGridReloadTimer?: number;
@@ -158,6 +163,8 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.overviewRequest?.unsubscribe();
+    this.cellRequest?.unsubscribe();
     this.destroyMapInstance();
   }
 
@@ -170,13 +177,18 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
     this.isLoading.set(true);
     this.errorMessage.set('');
 
-    this.occurrenceService.getMapOverview(this.currentQuery()).subscribe({
+    this.overviewRequest?.unsubscribe();
+    const query = this.currentQuery();
+    this.overviewRequest = this.occurrenceService.getMapOverview(query).subscribe({
       next: (overview) => {
+        this.appliedQuery = query;
+        this.regionLabels.clear();
         this.activeOverviewGridSize = overview.gridSize;
         this.pendingOverviewGridSize = undefined;
         this.overview.set(overview);
 
         if (shouldClearSelection) {
+          this.cellRequest?.unsubscribe();
           this.selectedCell.set(null);
           this.selectedRegionName.set('');
           this.selectedCellDetail.set(null);
@@ -204,6 +216,7 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
   }
 
   resetSelection(): void {
+    this.cellRequest?.unsubscribe();
     this.selectedCell.set(null);
     this.selectedRegionName.set('');
     this.selectedCellDetail.set(null);
@@ -263,27 +276,17 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private loadCellDetail(cell: OccurrenceMapCell): void {
-    const cacheKey = this.buildCellDetailCacheKey(cell);
-    const cachedDetail = this.cellDetailCache.get(cacheKey);
-
-    if (cachedDetail) {
-      this.selectedCellDetail.set(cachedDetail);
-      this.cellDetailError.set('');
-      this.isCellDetailLoading.set(false);
-      return;
-    }
-
+    this.cellRequest?.unsubscribe();
     this.selectedCellDetail.set(null);
     this.cellDetailError.set('');
     this.isCellDetailLoading.set(true);
 
-    this.occurrenceService.getCellDetail(cell.latitude, cell.longitude, this.currentQuery()).subscribe({
+    this.cellRequest = this.occurrenceService.getCellDetail(cell.latitude, cell.longitude, this.appliedQuery).subscribe({
       next: (detail) => {
         if (this.selectedCell()?.cellId !== cell.cellId) {
           return;
         }
 
-        this.cellDetailCache.set(cacheKey, detail);
         this.selectedCellDetail.set(detail);
         this.isCellDetailLoading.set(false);
       },
@@ -296,18 +299,6 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
         this.isCellDetailLoading.set(false);
       },
     });
-  }
-
-  private buildCellDetailCacheKey(cell: OccurrenceMapCell): string {
-    const query = this.currentQuery();
-
-    return [
-      cell.cellId,
-      query.gridSize,
-      query.sourceGroup,
-      query.yearFrom ?? '',
-      query.yearTo ?? '',
-    ].join('|');
   }
 
   private queueRenderOverview(preserveView = false): void {
@@ -494,7 +485,6 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    this.cellLayers.forEach((layer) => layer.removeFrom(this.map!));
     this.cellLayers.clear();
     this.occurrenceLayer?.clearLayers();
 
@@ -568,6 +558,7 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
     try {
       const response = await fetch('/geo/vietnam-provinces.geojson');
       const geojson = await response.json();
+      if (!this.map || !this.leaflet) return;
       this.vietnamProvinceFeatures = Array.isArray(geojson?.features) ? geojson.features : [];
 
       this.vietnamBoundaryLayer = this.leaflet.geoJSON(geojson, {
@@ -582,6 +573,12 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
         },
       });
 
+      this.vietnamBoundaryLayer.eachLayer(layer => {
+        if (layer instanceof this.leaflet!.Polygon && layer.feature) {
+          this.provinceBounds.set(layer.feature as VietnamProvinceFeature, layer.getBounds());
+        }
+      });
+      this.regionLabels.clear();
       this.vietnamBoundaryLayer.addTo(this.map);
       this.layerControl?.addOverlay(this.vietnamBoundaryLayer, 'Vector - Vietnam provinces');
     } catch {
@@ -594,6 +591,8 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
 
     for (const [longitude, latitude] of samplePoints) {
       for (const feature of this.vietnamProvinceFeatures) {
+        const bounds = this.provinceBounds.get(feature);
+        if (bounds && !bounds.contains([latitude, longitude])) continue;
         if (this.isPointInFeature(longitude, latitude, feature)) {
           return this.getFeatureRegionName(feature);
         }
@@ -739,11 +738,11 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
 
     const nextGridSize = this.getAdaptiveGridSize();
 
+    this.clearZoomGridReloadTimer();
     if (nextGridSize === this.activeOverviewGridSize || nextGridSize === this.pendingOverviewGridSize) {
       return;
     }
 
-    this.clearZoomGridReloadTimer();
     this.zoomGridReloadTimer = window.setTimeout(() => {
       this.pendingOverviewGridSize = nextGridSize;
       this.loadOverview({ preserveView: true, clearSelection: true });
@@ -897,7 +896,11 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private buildRegionLabel(cell: OccurrenceMapCell): string {
-    return this.findProvinceName(cell) ?? 'Ch\u01b0a x\u00e1c \u0111\u1ecbnh';
+    const cached = this.regionLabels.get(cell.cellId);
+    if (cached) return cached;
+    const name = this.findProvinceName(cell) ?? 'Ch\u01b0a x\u00e1c \u0111\u1ecbnh';
+    this.regionLabels.set(cell.cellId, name);
+    return name;
   }
 
   private escapeHtml(value: string): string {
@@ -982,5 +985,3 @@ export class MapPage implements OnInit, AfterViewInit, OnDestroy {
     return 'all';
   }
 }
-
-

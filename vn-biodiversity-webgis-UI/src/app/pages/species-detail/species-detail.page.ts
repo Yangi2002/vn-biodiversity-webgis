@@ -1,3 +1,4 @@
+import type { Subscription } from 'rxjs';
 import { AdminAuthService } from '../../data-access/services/auth/admin-auth.service';
 import { isPlatformBrowser } from '@angular/common';
 import { Component, DestroyRef, PLATFORM_ID, inject, signal } from '@angular/core';
@@ -231,11 +232,14 @@ export class SpeciesDetailPage {
     void this.router.navigate(['/species-list']);
   }
 
+  private detailRequest?: Subscription;
+
   private loadDetail(sourceTable: string, speciesId: string): void {
+    this.detailRequest?.unsubscribe();
     this.isLoading.set(true);
     this.errorMessage.set(null);
 
-    this.speciesService
+    this.detailRequest = this.speciesService
       .getDetail(sourceTable, speciesId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({

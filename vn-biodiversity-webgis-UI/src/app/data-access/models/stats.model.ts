@@ -7,6 +7,8 @@ export interface Estimate {
 }
 
 export interface StatsComparison {
+  availableSpecies: number;
+  availableRegions: number;
   regions: { region: string; speciesCount: number; estimate: Estimate; difference: number | null }[];
   species: { key: string; name: string; cells: Estimate[] }[];
 }

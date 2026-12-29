@@ -5,6 +5,23 @@
       <span><strong>VN Biodiversity WebGIS</strong><small>Tài khoản thành viên</small></span>
     </a>
 
+    @if (registeredEmail) {
+      <section class="registration-confirmation" aria-labelledby="registration-title">
+        <span class="confirmation-icon" aria-hidden="true">✓</span>
+        <h1 id="registration-title">Kiểm tra email của bạn</h1>
+        <p>Yêu cầu đăng ký đã được tiếp nhận.</p>
+        <p>Mở thư tại <strong>{{ registeredEmail }}</strong> và bấm liên kết xác thực để hoàn tất đăng ký.</p>
+        <p class="confirmation-hint">Email được gửi tự động, có thể mất vài phút. Hãy kiểm tra cả thư rác.</p>
+        @if (resendMessage) { <p role="status" aria-live="polite">{{ resendMessage }}</p> }
+        @if (errorMessage) { <p class="auth-error" role="alert">{{ errorMessage }}</p> }
+        <div class="confirmation-actions">
+          <a class="confirmation-login" routerLink="/login">Đến trang đăng nhập</a>
+          <button type="button" class="resend-button" [disabled]="isResending" (click)="resendVerification()">
+            {{ isResending ? 'Đang gửi lại...' : 'Chưa nhận được? Gửi lại email' }}
+          </button>
+        </div>
+      </section>
+    } @else {
     <header>
       <p>Đăng ký</p>
       <h1>Tạo tài khoản</h1>
@@ -44,5 +61,6 @@
     </form>
 
     <footer>Đã có tài khoản? <a routerLink="/login">Đăng nhập</a></footer>
+    }
   </section>
 </main>

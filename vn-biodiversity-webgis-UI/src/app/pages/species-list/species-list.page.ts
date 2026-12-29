@@ -1,3 +1,4 @@
+import type { Subscription } from 'rxjs';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
@@ -237,7 +238,10 @@ export class SpeciesListPage {
     return this.fallbackTitleLines(item);
   }
 
+  private searchRequest?: Subscription;
+
   private search(state: SearchState): void {
+    this.searchRequest?.unsubscribe();
     const requestId = this.searchRequestId + 1;
     const searchParams = {
       q: state.q,
@@ -256,7 +260,7 @@ export class SpeciesListPage {
     this.isLoading.set(true);
     this.errorMessage.set(null);
 
-    this.speciesService
+    this.searchRequest = this.speciesService
       .search(searchParams)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({

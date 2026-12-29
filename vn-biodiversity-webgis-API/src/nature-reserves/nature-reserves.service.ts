@@ -1,3 +1,4 @@
+import { TtlCache, stableCacheKey } from '../common/utils/ttl-cache.util';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { NatureReserveDocumentQueryDto, NatureReserveQueryDto } from './dto/nature-reserve-query.dto';
 import { NatureReservesRepository } from './nature-reserves.repository';
@@ -10,6 +11,11 @@ const SORT_OPTIONS = new Set<NatureReserveSort>(['name', 'area-desc', 'area-asc'
 
 @Injectable()
 export class NatureReservesService {
+  private readonly mapCache = new TtlCache<Awaited<ReturnType<NatureReservesRepository['mapLayer']>>>(300_000, 1);
+  private readonly optionsCache = new TtlCache<Awaited<ReturnType<NatureReservesRepository['filterOptions']>>>(300_000, 1);
+  private readonly summaryCache = new TtlCache<Awaited<ReturnType<NatureReservesRepository['summary']>>>(300_000, 1);
+  private readonly details = new TtlCache<Awaited<ReturnType<NatureReservesRepository['findById']>>>(120_000, 50);
+
   constructor(private readonly repository: NatureReservesRepository) {}
 
   async list(query: NatureReserveQueryDto) {
@@ -25,12 +31,12 @@ export class NatureReservesService {
     return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)), filters };
   }
 
-  mapLayer() { return this.repository.mapLayer(); }
-  filterOptions() { return this.repository.filterOptions(); }
-  summary() { return this.repository.summary(); }
+  mapLayer() { return this.mapCache.getOrSet('map', () => this.repository.mapLayer()); }
+  filterOptions() { return this.optionsCache.getOrSet('options', () => this.repository.filterOptions()); }
+  summary() { return this.summaryCache.getOrSet('summary', () => this.repository.summary()); }
 
   async detail(sourceId: string) {
-    const result = await this.repository.findById(sourceId.trim());
+    const result = await this.details.getOrSet(sourceId.trim(), () => this.repository.findById(sourceId.trim()));
     if (!result) throw new NotFoundException('Nature reserve was not found.');
     return result;
   }

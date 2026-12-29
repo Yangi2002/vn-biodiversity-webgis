@@ -57,6 +57,7 @@ async function main() {
             display_name = $2,
             password_hash = $3,
             is_active = TRUE,
+            email_verified_at = NOW(),
             updated_at = NOW()
           WHERE user_id = $4
         `,
@@ -65,13 +66,14 @@ async function main() {
     } else {
       const userResult = await client.query<{ user_id: string }>(
         `
-          INSERT INTO app_users (email, display_name, password_hash)
-          VALUES ($1, $2, $3)
+          INSERT INTO app_users (email, display_name, password_hash, email_verified_at)
+          VALUES ($1, $2, $3, NOW())
           ON CONFLICT (email)
           DO UPDATE SET
             display_name = EXCLUDED.display_name,
             password_hash = EXCLUDED.password_hash,
             is_active = TRUE,
+            email_verified_at = NOW(),
             updated_at = NOW()
           RETURNING user_id
         `,

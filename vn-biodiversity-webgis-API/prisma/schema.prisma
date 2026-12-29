@@ -14,6 +14,8 @@ model app_users {
   birth_date    DateTime?       @db.Date
   gender        String?
   phone         String?
+  email_verified_at DateTime? @db.Timestamptz(6)
+  account_email_tokens account_email_tokens[]
   password_hash String
   is_active     Boolean         @default(true)
   created_at    DateTime        @default(now()) @db.Timestamptz(6)
@@ -430,6 +432,7 @@ model conservation_terms {
 
 /// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
 model gbif_occurrences {
+  webgis_scope                    webgis_occurrence_scope?
   gbif_occurrence_key             BigInt                            @id
   gbif_taxon_key                  BigInt?
   image_url                       String?
@@ -455,6 +458,24 @@ model gbif_occurrences {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model webgis_occurrence_scope {
+  gbif_occurrence_key  BigInt @id
+  latitude             Float
+  longitude            Float
+  observed_year        Int?
+  region               String?
+  basis_of_record      String?
+  quality_grade        String?
+  has_image            Boolean
+  missing_date         Boolean
+  has_geospatial_issue Boolean
+  occurrence           gbif_occurrences @relation(fields: [gbif_occurrence_key], references: [gbif_occurrence_key], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([region, observed_year, gbif_occurrence_key], map: "idx_webgis_scope_region_year")
+  @@index([observed_year, gbif_occurrence_key], map: "idx_webgis_scope_year")
+  @@index([latitude, longitude, gbif_occurrence_key], map: "idx_webgis_scope_coordinates", where: raw("(NOT has_geospatial_issue)"))
+}
+
 model gbif_taxonomy_cache {
   source_table             String
   species_id               String
@@ -1029,4 +1050,36 @@ model vnredlist_profiles {
   species_vnredlist_matches      species_vnredlist_matches[]
 
   @@index([normalized_scientific_name], map: "idx_vnredlist_profiles_normalized")
+}
+
+model account_email_tokens {
+  token_hash String @id
+  user_id String @db.Uuid
+  app_users app_users @relation(fields: [user_id], references: [user_id], onDelete: Cascade, onUpdate: NoAction)
+  purpose String
+  email String
+  expires_at DateTime @db.Timestamptz(6)
+  used_at DateTime? @db.Timestamptz(6)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  @@index([user_id, purpose], map: "account_email_tokens_user")
+  @@index([expires_at], map: "account_email_tokens_expiry")
+}
+model auth_rate_limits {
+  bucket String @id
+  hits Int
+  expires_at DateTime @db.Timestamptz(6)
+  @@index([expires_at], map: "auth_rate_limits_expiry")
+}
+model email_outbox {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  recipient String
+  template String
+  payload Json
+  attempts Int @default(0)
+  status String @default("pending")
+  available_at DateTime @default(now()) @db.Timestamptz(6)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  sent_at DateTime? @db.Timestamptz(6)
+  last_error String?
+  @@index([available_at], map: "email_outbox_pending", where: raw("(status = ANY (ARRAY['pending'::text, 'sending'::text]))"))
 }

@@ -1,3 +1,4 @@
+import { webgisReadCacheInterceptor } from './core/api/read-cache.interceptor';
 import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';
 import { provideHttpClient, withFetch, withInterceptors } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
@@ -11,6 +12,6 @@ export const appConfig: ApplicationConfig = {
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes),
     provideClientHydration(),
-    provideHttpClient(withFetch(), withInterceptors([authTokenInterceptor]))
+    provideHttpClient(withFetch(), withInterceptors([authTokenInterceptor, webgisReadCacheInterceptor]))
   ]
 };

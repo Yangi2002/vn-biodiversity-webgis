@@ -1,4 +1,4 @@
-import { VIETNAM_OCCURRENCE, VIETNAM_REGION } from './vietnam-scope';
+import { VIETNAM_BOUNDS } from './vietnam-scope';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { OccurrenceOverviewFilters } from './occurrence.service';
@@ -16,13 +16,6 @@ import type {
   SpeciesOccurrenceMap,
   SpeciesOccurrencePoint,
 } from './types/species-occurrence.type';
-
-const VIETNAM_BOUNDS = {
-  minLatitude: 8.2,
-  maxLatitude: 23.5,
-  minLongitude: 102.1,
-  maxLongitude: 109.7,
-};
 
 const MAP_LEGEND = [
   { label: 'Th\u1ea5p', color: '#dff3df', min: 1, max: 24 },
@@ -91,7 +84,7 @@ interface SpeciesOccurrenceFilterOptionRow {
 }
 
 interface SpeciesOccurrencePointRow {
-  occurrence_key: bigint | number;
+  occurrence_key: string;
   latitude: number;
   longitude: number;
   observed_date: string | null;
@@ -147,122 +140,58 @@ export class OccurrenceRepository {
 
   async getMapOverview(gridSize: number, filters: OccurrenceOverviewFilters): Promise<OccurrenceMapOverview> {
     const queryFilters = this.buildQueryFilters(filters);
-    const matchedSpeciesCte = this.buildMatchedSpeciesCte(queryFilters.sourceTableWhereClause);
 
-    const summaryQuery = this.prisma.$queryRawUnsafe<OverviewRow[]>(
-      `
-      WITH valid_occurrences AS (
-        SELECT
-          o.gbif_occurrence_key,
-          CASE
-            WHEN o.observed_date ~ '^\\d{4}' THEN substring(o.observed_date from 1 for 4)::int
-            ELSE NULL
-          END AS observed_year
-        FROM gbif_occurrences o
-        WHERE o.latitude BETWEEN $1 AND $2
-          AND o.longitude BETWEEN $3 AND $4
-          AND o.latitude IS NOT NULL
-          AND o.longitude IS NOT NULL
-          AND coalesce(o.has_geospatial_issue, false) = false
-          AND ${VIETNAM_OCCURRENCE}
-          ${queryFilters.yearWhereClause(5, 6)}
-      ),
-      ${matchedSpeciesCte},
-      filtered_occurrences AS (
-        SELECT
-          valid_occurrences.gbif_occurrence_key,
-          valid_occurrences.observed_year,
-          matched_species.source_table,
-          matched_species.species_id,
-          matched_species.source_group
-        FROM valid_occurrences
-        JOIN matched_species
-          ON matched_species.gbif_occurrence_key = valid_occurrences.gbif_occurrence_key
-        ${queryFilters.sourceGroupWhereClause}
-      ),
-      observed_years AS (
-        SELECT observed_year
-        FROM filtered_occurrences
-        WHERE observed_year IS NOT NULL
-      )
-      SELECT
-        count(DISTINCT filtered_occurrences.gbif_occurrence_key) AS total_occurrences,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) AS total_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'animal') AS animal_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'plant') AS plant_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'insect') AS insect_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'fungi') AS fungi_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'protista') AS protista_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'algae') AS algae_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'unknown') AS unknown_species,
-        (SELECT min(observed_year) FROM observed_years) AS earliest_observed_year,
-        (SELECT max(observed_year) FROM observed_years) AS latest_observed_year
-      FROM filtered_occurrences
-      `,
-      VIETNAM_BOUNDS.minLatitude,
-      VIETNAM_BOUNDS.maxLatitude,
-      VIETNAM_BOUNDS.minLongitude,
-      VIETNAM_BOUNDS.maxLongitude,
-      queryFilters.yearFrom,
-      queryFilters.yearTo,
-    );
-
-    const cellsQuery = this.prisma.$queryRawUnsafe<CellRow[]>(
-      `
-      WITH valid_occurrences AS (
-        SELECT
-          o.gbif_occurrence_key,
+    const [result] = await this.prisma.$queryRawUnsafe<{ summary: OverviewRow; cells: CellRow[] }[]>(`
+      WITH records AS MATERIALIZED (
+        SELECT o.gbif_occurrence_key, o.observed_year, m.source_table, m.species_id,
+          ${this.sourceGroupSql} AS source_group,
           floor(o.latitude / $1) * $1 AS cell_latitude,
           floor(o.longitude / $1) * $1 AS cell_longitude
-        FROM gbif_occurrences o
-        WHERE o.latitude BETWEEN $2 AND $3
-          AND o.longitude BETWEEN $4 AND $5
-          AND o.latitude IS NOT NULL
-          AND o.longitude IS NOT NULL
-          AND coalesce(o.has_geospatial_issue, false) = false
-          AND ${VIETNAM_OCCURRENCE}
-          ${queryFilters.yearWhereClause(6, 7)}
+        FROM webgis_occurrence_scope o
+        JOIN species_gbif_occurrence_matches m USING (gbif_occurrence_key)
+        WHERE NOT o.has_geospatial_issue
+          ${queryFilters.yearWhereClause(2, 3)}
+          ${queryFilters.sourceTableWhereClause}
       ),
-      ${matchedSpeciesCte},
-      filtered_occurrences AS (
-        SELECT
-          valid_occurrences.cell_latitude,
-          valid_occurrences.cell_longitude,
-          valid_occurrences.gbif_occurrence_key,
-          matched_species.source_table,
-          matched_species.species_id,
-          matched_species.source_group
-        FROM valid_occurrences
-        JOIN matched_species
-          ON matched_species.gbif_occurrence_key = valid_occurrences.gbif_occurrence_key
-        ${queryFilters.sourceGroupWhereClause}
+      -- Count species by their composite identity, once per cell and once nationwide.
+      per_species AS (
+        SELECT cell_latitude, cell_longitude, source_group, source_table, species_id
+        FROM records
+        GROUP BY GROUPING SETS (
+          (cell_latitude, cell_longitude, source_group, source_table, species_id),
+          (source_group, source_table, species_id)
+        )
+      ),
+      species_counts AS (
+        SELECT cell_latitude, cell_longitude, count(*) AS species_count,
+          count(*) FILTER (WHERE source_group = 'animal') AS animal_species,
+          count(*) FILTER (WHERE source_group = 'plant') AS plant_species,
+          count(*) FILTER (WHERE source_group = 'insect') AS insect_species,
+          count(*) FILTER (WHERE source_group = 'fungi') AS fungi_species,
+          count(*) FILTER (WHERE source_group = 'protista') AS protista_species,
+          count(*) FILTER (WHERE source_group = 'algae') AS algae_species,
+          count(*) FILTER (WHERE source_group = 'unknown') AS unknown_species
+        FROM per_species GROUP BY cell_latitude, cell_longitude
+      ),
+      occurrences AS (
+        SELECT cell_latitude, cell_longitude, count(*) AS occurrence_count,
+          min(observed_year) AS earliest_observed_year, max(observed_year) AS latest_observed_year
+        FROM (SELECT DISTINCT gbif_occurrence_key, cell_latitude, cell_longitude, observed_year FROM records) unique_records
+        GROUP BY GROUPING SETS ((cell_latitude, cell_longitude), ())
       )
-      SELECT
-        filtered_occurrences.cell_latitude,
-        filtered_occurrences.cell_longitude,
-        count(DISTINCT filtered_occurrences.gbif_occurrence_key) AS occurrence_count,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) AS species_count,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'animal') AS animal_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'plant') AS plant_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'insect') AS insect_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'fungi') AS fungi_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'protista') AS protista_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'algae') AS algae_species,
-        count(DISTINCT filtered_occurrences.source_table || ':' || filtered_occurrences.species_id) FILTER (WHERE filtered_occurrences.source_group = 'unknown') AS unknown_species
-      FROM filtered_occurrences
-      GROUP BY filtered_occurrences.cell_latitude, filtered_occurrences.cell_longitude
-      ORDER BY occurrence_count DESC
-      `,
-      gridSize,
-      VIETNAM_BOUNDS.minLatitude,
-      VIETNAM_BOUNDS.maxLatitude,
-      VIETNAM_BOUNDS.minLongitude,
-      VIETNAM_BOUNDS.maxLongitude,
-      queryFilters.yearFrom,
-      queryFilters.yearTo,
-    );
-
-    const [[summaryRow], cells] = await Promise.all([summaryQuery, cellsQuery]);
+      SELECT (
+        SELECT coalesce(to_jsonb(s), '{}'::jsonb) || jsonb_build_object(
+          'total_species', coalesce(s.species_count, 0), 'total_occurrences', o.occurrence_count,
+          'earliest_observed_year', o.earliest_observed_year, 'latest_observed_year', o.latest_observed_year
+        )
+        FROM occurrences o LEFT JOIN species_counts s ON s.cell_latitude IS NULL
+        WHERE o.cell_latitude IS NULL
+      ) AS summary, (
+        SELECT coalesce(json_agg(c ORDER BY occurrence_count DESC, cell_latitude, cell_longitude), '[]'::json)
+        FROM (SELECT s.*, o.occurrence_count FROM species_counts s
+          JOIN occurrences o USING (cell_latitude, cell_longitude)) c
+      ) AS cells`, gridSize, queryFilters.yearFrom, queryFilters.yearTo);
+    const { summary: summaryRow, cells } = result;
     const mappedCells = this.mapCells(cells);
 
     return {
@@ -294,86 +223,63 @@ export class OccurrenceRepository {
     ];
     const speciesOccurrencesCte = this.buildSpeciesOccurrencesCte();
 
-    const summaryQuery = this.prisma.$queryRawUnsafe<SpeciesOccurrenceSummaryRow[]>(
-      `
-      WITH ${speciesOccurrencesCte}
-      SELECT
-        count(DISTINCT gbif_occurrence_key) AS total_occurrences,
-        min(observed_year) FILTER (WHERE observed_year IS NOT NULL) AS earliest_observed_year,
-        max(observed_year) FILTER (WHERE observed_year IS NOT NULL) AS latest_observed_year,
-        count(*) FILTER (WHERE image_url IS NOT NULL AND image_url <> '') AS image_count
-      FROM species_occurrences
-      `,
-      ...speciesQueryParams,
-    );
-
-    const pointsQuery = this.prisma.$queryRawUnsafe<SpeciesOccurrencePointRow[]>(
-      `
-      WITH ${speciesOccurrencesCte}
-      SELECT
-        occurrence_key,
-        latitude,
-        longitude,
-        observed_date,
-        observed_year,
-        location,
-        locality,
-        region,
-        gadm,
-        gadm_level0_gid,
-        gadm_level0_name,
-        gadm_level1_gid,
-        gadm_level1_name,
-        gadm_level2_gid,
-        gadm_level2_name,
-        gadm_level3_gid,
-        gadm_level3_name,
-        observer,
-        quality_grade,
-        basis_of_record,
-        image_url,
-        occurrence_url
-      FROM species_occurrences
-      ORDER BY
-        CASE WHEN image_url IS NULL OR image_url = '' THEN 1 ELSE 0 END,
-        observed_date DESC NULLS LAST,
-        occurrence_key
-      LIMIT $12
-      `,
-      ...speciesQueryParams,
-      filters.limit,
-    );
-
-    const optionParams = speciesQueryParams.slice(0, 8);
-    const regionOptionsQuery = this.prisma.$queryRawUnsafe<SpeciesOccurrenceFilterOptionRow[]>(
-      `
-      WITH ${this.buildSpeciesOccurrencesCte({ includeOptionalFilters: false })}
-      SELECT DISTINCT display_region AS value
-      FROM species_occurrences
-      WHERE display_region IS NOT NULL AND display_region <> ''
-      ORDER BY display_region
-      LIMIT 120
-      `,
-      ...optionParams,
-    );
-    const basisOptionsQuery = this.prisma.$queryRawUnsafe<SpeciesOccurrenceFilterOptionRow[]>(
-      `
-      WITH ${this.buildSpeciesOccurrencesCte({ includeOptionalFilters: false })}
-      SELECT DISTINCT basis_of_record AS value
-      FROM species_occurrences
-      WHERE basis_of_record IS NOT NULL AND basis_of_record <> ''
-      ORDER BY basis_of_record
-      LIMIT 80
-      `,
-      ...optionParams,
-    );
-
-    const [[summaryRow], pointRows, regionOptions, basisOptions] = await Promise.all([
-      summaryQuery,
-      pointsQuery,
-      regionOptionsQuery,
-      basisOptionsQuery,
-    ]);
+    const [{ summaryRow, pointRows, regionOptions, basisOptions }] = await this.prisma.$queryRawUnsafe<{
+      summaryRow: SpeciesOccurrenceSummaryRow;
+      pointRows: SpeciesOccurrencePointRow[];
+      regionOptions: SpeciesOccurrenceFilterOptionRow[];
+      basisOptions: SpeciesOccurrenceFilterOptionRow[];
+    }[]>(`
+      WITH ${speciesOccurrencesCte},
+      filtered AS MATERIALIZED (
+        SELECT * FROM species_occurrences
+        WHERE ($9::text IS NULL OR region = $9)
+          AND ($10::text IS NULL OR basis_of_record = $10 OR quality_grade = $10)
+          AND ($11::text = 'all' OR ($11::text = 'with-image' AND has_image)
+            OR ($11::text = 'without-image' AND NOT has_image))
+      ),
+      summary AS (
+        SELECT count(*) AS total_occurrences, min(observed_year) AS earliest_observed_year,
+          max(observed_year) AS latest_observed_year, count(*) FILTER (WHERE has_image) AS image_count
+        FROM filtered
+      ),
+      points AS (
+        SELECT filtered.*, o.gbif_occurrence_key::text AS occurrence_key, o.observed_date,
+          o.location,
+          nullif(o.source_payload ->> 'locality', '') AS locality,
+          nullif(
+            concat_ws(
+              ', ',
+              o.source_payload -> 'gadm' -> 'level3' ->> 'name',
+              o.source_payload -> 'gadm' -> 'level2' ->> 'name',
+              o.source_payload -> 'gadm' -> 'level1' ->> 'name',
+              o.source_payload -> 'gadm' -> 'level0' ->> 'name'
+            ),
+            ''
+          ) AS gadm,
+          nullif(o.source_payload -> 'gadm' -> 'level0' ->> 'gid', '') AS gadm_level0_gid,
+          nullif(o.source_payload -> 'gadm' -> 'level0' ->> 'name', '') AS gadm_level0_name,
+          nullif(o.source_payload -> 'gadm' -> 'level1' ->> 'gid', '') AS gadm_level1_gid,
+          nullif(o.source_payload -> 'gadm' -> 'level1' ->> 'name', '') AS gadm_level1_name,
+          nullif(o.source_payload -> 'gadm' -> 'level2' ->> 'gid', '') AS gadm_level2_gid,
+          nullif(o.source_payload -> 'gadm' -> 'level2' ->> 'name', '') AS gadm_level2_name,
+          nullif(o.source_payload -> 'gadm' -> 'level3' ->> 'gid', '') AS gadm_level3_gid,
+          nullif(o.source_payload -> 'gadm' -> 'level3' ->> 'name', '') AS gadm_level3_name,
+          o.observer, o.image_url, o.occurrence_url
+        FROM filtered JOIN gbif_occurrences o USING (gbif_occurrence_key)
+        ORDER BY filtered.has_image DESC, o.observed_date DESC NULLS LAST, o.gbif_occurrence_key
+        LIMIT $12
+      ),
+      regions AS (
+        SELECT DISTINCT region AS value FROM species_occurrences WHERE region IS NOT NULL ORDER BY value LIMIT 120
+      ),
+      basis AS (
+        SELECT DISTINCT basis_of_record AS value FROM species_occurrences WHERE basis_of_record <> '' ORDER BY value LIMIT 80
+      )
+      SELECT (SELECT row_to_json(summary) FROM summary) AS "summaryRow",
+        (SELECT coalesce(json_agg(points), '[]'::json) FROM points) AS "pointRows",
+        (SELECT coalesce(json_agg(regions), '[]'::json) FROM regions) AS "regionOptions",
+        (SELECT coalesce(json_agg(basis), '[]'::json) FROM basis) AS "basisOptions"
+    `, ...speciesQueryParams, filters.limit);
 
     return {
       summary: {
@@ -394,7 +300,7 @@ export class OccurrenceRepository {
     filters: OccurrenceOverviewFilters,
   ): Promise<OccurrenceCellDetail> {
     const queryFilters = this.buildQueryFilters(filters);
-    const matchedSpeciesCte = this.buildMatchedSpeciesCte(queryFilters.sourceTableWhereClause);
+
     const speciesUnionCte = this.buildSpeciesUnionCte();
 
     const queryParams = [
@@ -406,34 +312,20 @@ export class OccurrenceRepository {
       queryFilters.yearTo,
     ];
 
-    const speciesRowsQuery = this.prisma.$queryRawUnsafe<CellSpeciesRow[]>(
-      `
-      WITH valid_occurrences AS (
-        SELECT
-          o.gbif_occurrence_key
-        FROM gbif_occurrences o
-        WHERE o.latitude >= $1
-          AND o.latitude < $2
-          AND o.longitude >= $3
-          AND o.longitude < $4
-          AND o.latitude IS NOT NULL
-          AND o.longitude IS NOT NULL
-          AND coalesce(o.has_geospatial_issue, false) = false
-          AND ${VIETNAM_OCCURRENCE}
+    const [{ speciesRows, taxonomyRows }] = await this.prisma.$queryRawUnsafe<{
+      speciesRows: CellSpeciesRow[];
+      taxonomyRows: CellTaxonomyRow[];
+    }[]>(`
+      WITH ${speciesUnionCte},
+      filtered_occurrences AS MATERIALIZED (
+        SELECT o.gbif_occurrence_key, m.source_table, m.species_id, ${this.sourceGroupSql} AS source_group
+        FROM webgis_occurrence_scope o
+        JOIN species_gbif_occurrence_matches m USING (gbif_occurrence_key)
+        WHERE o.latitude >= $1 AND o.latitude < $2
+          AND o.longitude >= $3 AND o.longitude < $4
+          AND NOT o.has_geospatial_issue
           ${queryFilters.yearWhereClause(5, 6)}
-      ),
-      ${matchedSpeciesCte},
-      ${speciesUnionCte},
-      filtered_occurrences AS (
-        SELECT
-          valid_occurrences.gbif_occurrence_key,
-          matched_species.source_table,
-          matched_species.species_id,
-          matched_species.source_group
-        FROM valid_occurrences
-        JOIN matched_species
-          ON matched_species.gbif_occurrence_key = valid_occurrences.gbif_occurrence_key
-        ${queryFilters.sourceGroupWhereClause}
+          ${queryFilters.sourceTableWhereClause}
       ),
       species_counts AS (
         SELECT
@@ -443,8 +335,9 @@ export class OccurrenceRepository {
           count(DISTINCT gbif_occurrence_key) AS occurrence_count
         FROM filtered_occurrences
         GROUP BY source_table, species_id, source_group
-      )
-      SELECT
+      ),
+      representatives AS (
+        SELECT
         species_counts.source_table,
         species_counts.source_group,
         species_counts.species_id,
@@ -460,39 +353,9 @@ export class OccurrenceRepository {
        AND species_union.species_id = species_counts.species_id
       ORDER BY species_counts.occurrence_count DESC, species_union.vietnamese_name NULLS LAST
       LIMIT 8
-      `,
-      ...queryParams,
-    );
-
-    const taxonomyRowsQuery = this.prisma.$queryRawUnsafe<CellTaxonomyRow[]>(
-      `
-      WITH valid_occurrences AS (
-        SELECT
-          o.gbif_occurrence_key
-        FROM gbif_occurrences o
-        WHERE o.latitude >= $1
-          AND o.latitude < $2
-          AND o.longitude >= $3
-          AND o.longitude < $4
-          AND o.latitude IS NOT NULL
-          AND o.longitude IS NOT NULL
-          AND coalesce(o.has_geospatial_issue, false) = false
-          AND ${VIETNAM_OCCURRENCE}
-          ${queryFilters.yearWhereClause(5, 6)}
       ),
-      ${matchedSpeciesCte},
-      filtered_occurrences AS (
+      taxonomy AS (
         SELECT
-          valid_occurrences.gbif_occurrence_key,
-          matched_species.source_table,
-          matched_species.species_id,
-          matched_species.source_group
-        FROM valid_occurrences
-        JOIN matched_species
-          ON matched_species.gbif_occurrence_key = valid_occurrences.gbif_occurrence_key
-        ${queryFilters.sourceGroupWhereClause}
-      )
-      SELECT
         parent.rank,
         parent.canonical_name,
         max(vi.name) AS vietnamese_name,
@@ -514,12 +377,10 @@ export class OccurrenceRepository {
       GROUP BY parent.rank, parent.canonical_name
       ORDER BY occurrence_count DESC, species_count DESC, parent.rank
       LIMIT 8
-      `,
-      ...queryParams,
-    );
-
-    const [speciesRows, taxonomyRows] = await Promise.all([speciesRowsQuery, taxonomyRowsQuery]);
-
+      )
+      SELECT (SELECT coalesce(json_agg(representatives), '[]'::json) FROM representatives) AS "speciesRows",
+        (SELECT coalesce(json_agg(taxonomy), '[]'::json) FROM taxonomy) AS "taxonomyRows"
+      `, ...queryParams);
     return {
       cellId: `${latitude.toFixed(2)}:${longitude.toFixed(2)}`,
       latitude,
@@ -530,32 +391,17 @@ export class OccurrenceRepository {
     };
   }
 
-  private buildMatchedSpeciesCte(sourceTableWhereClause = ''): string {
-    return `
-      matched_species AS (
-        SELECT
-          m.gbif_occurrence_key,
-          m.source_table,
-          m.species_id,
-          CASE
-            WHEN m.source_table = 'plant_db_vn' THEN 'plant'
-            WHEN m.source_table = 'insect_db_vn' THEN 'insect'
-            WHEN m.source_table = 'animal_db_vn' THEN 'animal'
-            WHEN m.source_table = 'fungi_db_vn' THEN 'fungi'
-            WHEN m.source_table = 'algae_db_vn' THEN 'algae'
-            WHEN m.source_table = 'protista_db_vn' THEN 'protista'
-            ELSE 'unknown'
-          END AS source_group
-        FROM valid_occurrences
-        JOIN species_gbif_occurrence_matches m
-          ON m.gbif_occurrence_key = valid_occurrences.gbif_occurrence_key
-        ${sourceTableWhereClause}
-      )
-    `;
-  }
+  private readonly sourceGroupSql = `CASE m.source_table
+    WHEN 'plant_db_vn' THEN 'plant'
+    WHEN 'insect_db_vn' THEN 'insect'
+    WHEN 'animal_db_vn' THEN 'animal'
+    WHEN 'fungi_db_vn' THEN 'fungi'
+    WHEN 'algae_db_vn' THEN 'algae'
+    WHEN 'protista_db_vn' THEN 'protista'
+    ELSE 'unknown'
+  END`;
 
-  private buildSpeciesOccurrencesCte(options: { includeOptionalFilters?: boolean } = {}): string {
-    const includeOptionalFilters = options.includeOptionalFilters ?? true;
+  private buildSpeciesOccurrencesCte(): string {
 
     return `
       ${this.buildSpeciesUnionCte()},
@@ -603,84 +449,16 @@ export class OccurrenceRepository {
             AND duplicate_species.species_id = $2::text
           )
       ),
-      species_occurrences AS (
-        SELECT DISTINCT ON (o.gbif_occurrence_key)
-          o.gbif_occurrence_key AS occurrence_key,
-          o.gbif_occurrence_key,
-          o.latitude,
-          o.longitude,
-          o.observed_date,
-          CASE
-            WHEN o.observed_date ~ '^\\d{4}' THEN substring(o.observed_date from 1 for 4)::int
-            ELSE NULL
-          END AS observed_year,
-          o.location,
-          nullif(o.source_payload ->> 'locality', '') AS locality,
-          ${VIETNAM_REGION} AS region,
-          ${VIETNAM_REGION} AS display_region,
-          nullif(
-            concat_ws(
-              ', ',
-              o.source_payload -> 'gadm' -> 'level3' ->> 'name',
-              o.source_payload -> 'gadm' -> 'level2' ->> 'name',
-              o.source_payload -> 'gadm' -> 'level1' ->> 'name',
-              o.source_payload -> 'gadm' -> 'level0' ->> 'name'
-            ),
-            ''
-          ) AS gadm,
-          nullif(o.source_payload -> 'gadm' -> 'level0' ->> 'gid', '') AS gadm_level0_gid,
-          nullif(o.source_payload -> 'gadm' -> 'level0' ->> 'name', '') AS gadm_level0_name,
-          nullif(o.source_payload -> 'gadm' -> 'level1' ->> 'gid', '') AS gadm_level1_gid,
-          nullif(o.source_payload -> 'gadm' -> 'level1' ->> 'name', '') AS gadm_level1_name,
-          nullif(o.source_payload -> 'gadm' -> 'level2' ->> 'gid', '') AS gadm_level2_gid,
-          nullif(o.source_payload -> 'gadm' -> 'level2' ->> 'name', '') AS gadm_level2_name,
-          nullif(o.source_payload -> 'gadm' -> 'level3' ->> 'gid', '') AS gadm_level3_gid,
-          nullif(o.source_payload -> 'gadm' -> 'level3' ->> 'name', '') AS gadm_level3_name,
-          o.observer,
-          o.quality_grade,
-          o.basis_of_record,
-          o.image_url,
-          o.occurrence_url
-        FROM species_gbif_occurrence_matches m
-        JOIN gbif_occurrences o
-          ON o.gbif_occurrence_key = m.gbif_occurrence_key
-        WHERE EXISTS (
-            SELECT 1
-            FROM species_aliases alias_species
-            WHERE alias_species.source_table = m.source_table
-              AND alias_species.species_id = m.species_id
-          )
-          AND o.latitude BETWEEN $3 AND $4
-          AND o.longitude BETWEEN $5 AND $6
-          AND o.latitude IS NOT NULL
-          AND o.longitude IS NOT NULL
-          AND coalesce(o.has_geospatial_issue, false) = false
-          AND ${VIETNAM_OCCURRENCE}
-          AND (
-            o.observed_date IS NULL
-            OR o.observed_date !~ '^\\d{4}'
-            OR substring(o.observed_date from 1 for 4)::int BETWEEN $7 AND $8
-          )
-          ${
-            includeOptionalFilters
-              ? `
-          AND (
-            $9::text IS NULL
-            OR ${VIETNAM_REGION} = $9
-          )
-          AND ($10::text IS NULL OR o.basis_of_record = $10 OR o.quality_grade = $10)
-          AND (
-            $11::text = 'all'
-            OR ($11::text = 'with-image' AND o.image_url IS NOT NULL AND o.image_url <> '')
-            OR ($11::text = 'without-image' AND (o.image_url IS NULL OR o.image_url = ''))
-          )
-              `
-              : ''
-          }
-        ORDER BY
-          o.gbif_occurrence_key,
-          CASE WHEN o.image_url IS NULL OR o.image_url = '' THEN 1 ELSE 0 END,
-          o.observed_date DESC NULLS LAST
+      species_occurrences AS MATERIALIZED (
+        SELECT DISTINCT scope.gbif_occurrence_key, scope.has_image,
+          scope.latitude, scope.longitude, scope.observed_year, scope.region,
+          scope.quality_grade, scope.basis_of_record
+        FROM species_aliases alias_species
+        JOIN species_gbif_occurrence_matches m USING (source_table, species_id)
+        JOIN webgis_occurrence_scope scope USING (gbif_occurrence_key)
+        WHERE scope.latitude BETWEEN $3 AND $4 AND scope.longitude BETWEEN $5 AND $6
+          AND NOT scope.has_geospatial_issue
+          AND (scope.observed_year IS NULL OR scope.observed_year BETWEEN $7 AND $8)
       )
     `;
   }
@@ -764,22 +542,10 @@ export class OccurrenceRepository {
       yearFrom: filters.yearFrom ?? null,
       yearTo: filters.yearTo ?? null,
       yearWhereClause: (fromParam: number, toParam: number) =>
-        `
-          AND (
-            ($${fromParam}::int IS NULL AND $${toParam}::int IS NULL)
-            OR (
-              o.observed_date IS NOT NULL
-              AND o.observed_date ~ '^\\d{4}'
-              AND substring(o.observed_date from 1 for 4)::int
-                BETWEEN coalesce($${fromParam}::int, 1500)
-                    AND coalesce($${toParam}::int, 2100)
-            )
-          )
-        `,
+        `AND ($${fromParam}::int IS NULL OR o.observed_year >= $${fromParam}::int)
+         AND ($${toParam}::int IS NULL OR o.observed_year <= $${toParam}::int)`,
       sourceTableWhereClause:
-        filters.sourceGroup === 'all' ? '' : `WHERE m.source_table = '${sourceTableByGroup[filters.sourceGroup]}'`,
-      sourceGroupWhereClause:
-        filters.sourceGroup === 'all' ? '' : `WHERE matched_species.source_group = '${filters.sourceGroup}'`,
+        filters.sourceGroup === 'all' ? '' : `AND m.source_table = '${sourceTableByGroup[filters.sourceGroup]}'`,
     };
   }
 

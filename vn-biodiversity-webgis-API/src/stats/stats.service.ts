@@ -7,6 +7,7 @@ import { stableCacheKey, TtlCache } from '../common/utils/ttl-cache.util';
 
 @Injectable()
 export class StatsService {
+  private readonly reserveCache = new TtlCache<{ sourceId: string; name: string }[]>(300_000, 1);
   private readonly regionCache = new TtlCache<string[]>(900_000, 2);
   private readonly dashboardCache = new TtlCache<StatsDashboard>(900_000, 120);
   private readonly summaryCache = new TtlCache<StatsSummary>(900_000, 80);
@@ -15,7 +16,7 @@ export class StatsService {
 
   async getSummary(query: StatsDashboardQueryDto) {
     const normalizedQuery = await this.normalizeQuery(query);
-    const cacheKey = stableCacheKey('stats:summary', { catalogRevision, normalizedQuery });
+    const cacheKey = this.summaryKey(normalizedQuery);
 
     return this.summaryCache.getOrSet(cacheKey, () => this.statsRepository.getSummary(normalizedQuery));
   }
@@ -24,7 +25,17 @@ export class StatsService {
     const normalizedQuery = await this.normalizeQuery(query);
     const cacheKey = stableCacheKey('stats:dashboard', { catalogRevision, normalizedQuery });
 
-    return this.dashboardCache.getOrSet(cacheKey, () => this.statsRepository.getDashboard(normalizedQuery));
+    return this.dashboardCache.getOrSet(cacheKey, async () => {
+      const dashboard = await this.statsRepository.getDashboard(normalizedQuery);
+      this.summaryCache.set(this.summaryKey(normalizedQuery), dashboard.summary);
+      return dashboard;
+    });
+  }
+
+  private summaryKey(query: StatsDashboardQueryDto) {
+    const { rank, page, section, ...filters } = query;
+    if (section === 'comparison') filters.speciesKeys = [];
+    return stableCacheKey('stats:summary', { catalogRevision, filters });
   }
 
   getRegionOptions() {
@@ -32,7 +43,7 @@ export class StatsService {
   }
 
   getReserveOptions() {
-    return this.statsRepository.getReserveOptions();
+    return this.reserveCache.getOrSet('options', () => this.statsRepository.getReserveOptions());
   }
 
   private async normalizeQuery(query: StatsDashboardQueryDto): Promise<StatsDashboardQueryDto> {

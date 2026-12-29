@@ -2,6 +2,7 @@ import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { AuthRepository } from './auth.repository';
 import { AuthService } from './auth.service';
+import { AccountEmailService, EMAIL_REQUEST_ACCEPTED } from './account-email.service';
 
 const USER_ID = 'f0cd5a1b-96c5-4fb4-81f8-adf942ec88ea';
 const SESSION_ID = '30b9f75d-60fb-4d0f-a3dd-e539675e128c';
@@ -21,7 +22,8 @@ describe('AuthService account sessions', () => {
     rolePermissionMatrix: jest.fn<AuthRepository['rolePermissionMatrix']>(),
     replaceRolePermissions: jest.fn<AuthRepository['replaceRolePermissions']>(),
   };
-  const service = new AuthService(repository as unknown as AuthRepository);
+  const emailService = { rateLimit: jest.fn<AccountEmailService['rateLimit']>(), issue: jest.fn<AccountEmailService['issue']>() };
+  const service = new AuthService(repository as unknown as AuthRepository, emailService as unknown as AccountEmailService);
 
   const user = (overrides: Record<string, unknown> = {}) => ({
     userId: USER_ID,
@@ -32,6 +34,7 @@ describe('AuthService account sessions', () => {
     phone: '0901234567',
     passwordHash: service.hashPassword('secret123'),
     isActive: true,
+    emailVerifiedAt: new Date(),
     roles: ['registered-user'],
     permissions: ['species.view.full', 'species.view.published'],
     ...overrides,
@@ -40,6 +43,7 @@ describe('AuthService account sessions', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     process.env.AUTH_TOKEN_SECRET = 'unit-test-secret';
+    repository.findUserById.mockResolvedValue(user());
     repository.createSession.mockResolvedValue(SESSION_ID);
     repository.isSessionActive.mockResolvedValue(true);
   });
@@ -66,6 +70,7 @@ describe('AuthService account sessions', () => {
     const result = await service.updateProfile(
       { sub: USER_ID, sid: SESSION_ID, email: 'member@example.test', roles: [], permissions: [], exp: 1 },
       {
+        currentPassword: 'secret123',
         displayName: 'Updated Member',
         email: 'updated@example.test',
         birthDate: '1990-01-02',
@@ -77,9 +82,10 @@ describe('AuthService account sessions', () => {
     );
 
     expect(result.email).toBe('updated@example.test');
+    expect(emailService.issue).toHaveBeenCalledWith(USER_ID, 'verify-email', 'updated@example.test');
     expect(repository.updateProfile).toHaveBeenCalledWith(
       USER_ID,
-      expect.objectContaining({ email: 'updated@example.test', passwordHash: undefined }),
+      expect.objectContaining({ email: 'member@example.test', passwordHash: undefined }),
     );
     expect(repository.revokeOtherSessions).not.toHaveBeenCalled();
   });
@@ -108,7 +114,7 @@ describe('AuthService account sessions', () => {
     );
   });
 
-  it('hashes a new profile password and revokes other sessions', async () => {
+  it('hashes a new profile password for the repository transaction', async () => {
     repository.updateProfile.mockResolvedValue(user());
 
     await service.updateProfile(
@@ -119,6 +125,7 @@ describe('AuthService account sessions', () => {
         birthDate: '1990-01-02',
         gender: 'female',
         phone: '0901234567',
+        currentPassword: 'secret123',
         password: 'new-secret-123',
         confirmPassword: 'new-secret-123',
       },
@@ -128,7 +135,7 @@ describe('AuthService account sessions', () => {
       USER_ID,
       expect.objectContaining({ passwordHash: expect.stringContaining('pbkdf2_sha256$') }),
     );
-    expect(repository.revokeOtherSessions).toHaveBeenCalledWith(USER_ID, SESSION_ID);
+    expect(repository.revokeOtherSessions).not.toHaveBeenCalled();
   });
 
   it('returns database-backed roles and a refresh session at login', async () => {
@@ -165,7 +172,9 @@ describe('AuthService account sessions', () => {
       confirmPassword: 'secret123',
     });
 
-    expect(result.user.gender).toBe('female');
+    expect(result).toEqual(EMAIL_REQUEST_ACCEPTED);
+    expect(repository.createSession).not.toHaveBeenCalled();
+    expect(emailService.issue).toHaveBeenCalledWith(USER_ID, 'verify-email');
     expect(repository.createRegisteredUser).toHaveBeenCalledWith(
       expect.objectContaining({ email: 'member@example.test', phone: '0901234567' }),
     );

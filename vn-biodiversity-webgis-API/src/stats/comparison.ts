@@ -29,6 +29,8 @@ export interface ComparisonRow {
   species_key: string;
   name: string;
   occurrence_count: number;
+  available_species?: number;
+  available_regions?: number;
 }
 
 export function compareRegions(rows: ComparisonRow[]) {
@@ -47,6 +49,8 @@ export function compareRegions(rows: ComparisonRow[]) {
   const regions = [...groups.values()];
   const reference = regions[0]?.estimate.percent;
   return {
+    availableSpecies: Number(rows[0]?.available_species ?? species.size),
+    availableRegions: Number(rows[0]?.available_regions ?? regions.length),
     regions: regions.map(group => ({
       ...group,
       difference: reference == null || group.estimate.percent == null ? null : group.estimate.percent - reference,

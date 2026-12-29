@@ -44,11 +44,18 @@ export class AccountPage {
     this.message = '';
     this.auth.updateProfile(this.form).pipe(finalize(() => (this.isSubmitting = false))).subscribe({
       next: (user) => {
+        const changedPassword = Boolean(this.form.password);
+        const changedEmail = this.form.email.toLowerCase() !== user.email.toLowerCase();
         this.user = user;
+        this.form.currentPassword = '';
         this.form.password = '';
         this.form.confirmPassword = '';
         this.isError = false;
-        this.message = 'Đã cập nhật thông tin tài khoản.';
+        this.message = changedEmail ? 'Đã gửi liên kết xác thực đến email mới. Email cũ vẫn dùng để đăng nhập cho đến khi xác thực.' : 'Đã cập nhật thông tin tài khoản.';
+        if (changedPassword) {
+          this.auth.logout();
+          void this.router.navigateByUrl('/login');
+        }
       },
       error: (error: HttpErrorResponse) => {
         this.isError = true;

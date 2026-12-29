@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpParams } from '@angular/common/http';
-import { finalize, map, Observable, of, shareReplay, take } from 'rxjs';
+import { map, take } from 'rxjs';
 
 import { API_ENDPOINTS } from '../../core/api/api-endpoints';
 import { HttpApiService } from '../../core/api/http-api.service';
@@ -25,17 +25,9 @@ export interface SpeciesSearchParams {
 export class SpeciesService {
 
   private readonly api = inject(HttpApiService);
-  private readonly pendingSearches = new Map<string, Observable<SpeciesSearchResponse>>();
 
   search(params: SpeciesSearchParams = {}) {
     const normalizedParams = this.normalizeSearchParams(params);
-    const cacheKey = this.searchCacheKey(normalizedParams);
-    const pending = this.pendingSearches.get(cacheKey);
-
-    if (pending) {
-      return pending;
-    }
-
     let httpParams = new HttpParams();
 
     if (normalizedParams.q) {
@@ -56,16 +48,11 @@ export class SpeciesService {
       }
     }
 
-    const request = this.api
+    return this.api
       .get<SpeciesSearchResponse>(API_ENDPOINTS.speciesSearch, httpParams)
       .pipe(
         map((response) => ({ ...response, items: response.items.map((item) => this.withAbsoluteImageUrl(item)) })),
-        finalize(() => this.pendingSearches.delete(cacheKey)),
-        shareReplay({ bufferSize: 1, refCount: false }),
       );
-
-    this.pendingSearches.set(cacheKey, request);
-    return request;
   }
 
   prefetchSearch(params: SpeciesSearchParams = {}): void {
@@ -142,19 +129,5 @@ export class SpeciesService {
     };
   }
 
-  private searchCacheKey(params: SpeciesSearchParams): string {
-    return JSON.stringify([
-      params.q ?? '',
-      params.page ?? 1,
-      params.limit ?? 24,
-      params.sourceTable ?? '',
-      params.kingdom ?? '',
-      params.className ?? '',
-      params.order ?? '',
-      params.family ?? '',
-      params.genus ?? '',
-      params.taxonId ?? '',
-    ]);
-  }
 
 }

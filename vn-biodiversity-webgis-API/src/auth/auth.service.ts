@@ -12,6 +12,8 @@ import {
 import type { AuthTokenPayload, AuthUser } from './types/auth-user.type';
 import type { RegisterDto } from './dto/register.dto';
 import type { UpdateProfileDto } from './dto/update-profile.dto';
+import { AccountEmailService, EMAIL_REQUEST_ACCEPTED } from './account-email.service';
+import { isUniqueViolation } from './database-errors';
 
 const HASH_ITERATIONS = 120000;
 const HASH_KEY_LENGTH = 32;
@@ -35,29 +37,37 @@ interface ValidatedProfileUpdate {
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly authRepository: AuthRepository) {}
+  private readonly dummyHash = this.hashPassword(randomBytes(24).toString('base64url'));
+  constructor(private readonly authRepository: AuthRepository,
+    private readonly accountEmail: AccountEmailService) {}
 
-  async login(email: string | undefined, password: string | undefined) {
-    if (!email?.trim() || !password) {
+  async login(email: string | undefined, password: string | undefined, ip = 'unknown') {
+    if (typeof email !== 'string' || !email.trim() || email.length > 254 || typeof password !== 'string' || !password || password.length > 128) {
       throw new UnauthorizedException('Email hoặc mật khẩu không hợp lệ.');
     }
 
+    await this.accountEmail.rateLimit('login', ip, email.trim().toLowerCase());
     const user = await this.authRepository.findUserByEmail(email.trim());
+    const passwordMatches = this.verifyPassword(password, user?.passwordHash ?? this.dummyHash);
 
-    if (!user || !user.isActive || !this.verifyPassword(password, user.passwordHash)) {
+    if (!user || !user.isActive || !passwordMatches) {
       throw new UnauthorizedException('Email hoặc mật khẩu không hợp lệ.');
     }
+
+    if (!user.emailVerifiedAt) throw new UnauthorizedException('Vui lòng xác thực email trước khi đăng nhập.');
 
     return this.createSession(this.toAuthUser(user));
   }
 
-  async register(input: RegisterDto) {
+  async register(input: RegisterDto, ip = 'unknown') {
     const profile = this.validateProfile(input);
     const email = this.validateEmail(input.email);
     const password = this.validatePassword(input.password, input.confirmPassword);
+    await this.accountEmail.rateLimit('register', ip, email);
+    const passwordHash = this.hashPassword(password);
 
     if (await this.authRepository.findUserByEmail(email)) {
-      throw new ConflictException('Email đã được sử dụng.');
+      return EMAIL_REQUEST_ACCEPTED;
     }
 
     let user: Awaited<ReturnType<AuthRepository['createRegisteredUser']>>;
@@ -65,16 +75,34 @@ export class AuthService {
       user = await this.authRepository.createRegisteredUser({
         ...profile,
         email,
-        passwordHash: this.hashPassword(password),
+        passwordHash,
       });
     } catch (error) {
-      if (this.databaseErrorCode(error) === '23505') {
-        throw new ConflictException('Email đã được sử dụng.');
+      if (isUniqueViolation(error)) {
+        return EMAIL_REQUEST_ACCEPTED;
       }
       throw error;
     }
 
-    return this.createSession(this.toAuthUser(user));
+    await this.accountEmail.issue(user.userId, 'verify-email');
+    return EMAIL_REQUEST_ACCEPTED;
+  }
+
+  async requestEmail(input: { email?: string }, purpose: 'verify-email' | 'reset-password', ip: string) {
+    const email = this.validateEmail(input.email);
+    await this.accountEmail.rateLimit('request-email', ip, email);
+    return this.accountEmail.request(email, purpose);
+  }
+
+  async resetPassword(input: { token?: string; password?: string; confirmPassword?: string }, ip: string) {
+    await this.accountEmail.rateLimit('consume-token', ip);
+    const password = this.validatePassword(input.password, input.confirmPassword);
+    return this.accountEmail.consume(input.token, 'reset-password', this.hashPassword(password));
+  }
+
+  async verifyEmail(token: unknown, ip: string) {
+    await this.accountEmail.rateLimit('consume-token', ip);
+    return this.accountEmail.consume(token, 'verify-email');
   }
 
   async refresh(refreshToken: string | undefined) {
@@ -84,7 +112,7 @@ export class AuthService {
 
     const session = await this.authRepository.findSessionByRefreshTokenHash(this.hashRefreshToken(refreshToken));
 
-    if (!session?.isActive) {
+    if (!session?.isActive || !session.emailVerifiedAt) {
       throw new UnauthorizedException('Phiên đăng nhập không còn hợp lệ.');
     }
 
@@ -136,7 +164,7 @@ export class AuthService {
       this.authRepository.isSessionActive(payload.sid, payload.sub),
     ]);
 
-    if (!sessionActive || !user?.isActive) {
+    if (!sessionActive || !user?.isActive || !user.emailVerifiedAt) {
       throw new UnauthorizedException('Tài khoản không còn hoạt động.');
     }
 
@@ -173,15 +201,27 @@ export class AuthService {
     const profile = this.validateProfileUpdate(input);
     const email = this.validateEmail(input.email);
     const changingPassword = Boolean(input.password || input.confirmPassword);
+    const current = await this.authRepository.findUserById(payload.sub);
+    if (!current?.isActive) throw new UnauthorizedException('Tài khoản không còn hoạt động.');
+    const changingEmail = email !== current.email.toLowerCase();
+    if ((changingPassword || changingEmail) && (typeof input.currentPassword !== 'string' ||
+      !this.verifyPassword(input.currentPassword, current.passwordHash))) {
+      throw new BadRequestException('Vui lòng nhập đúng mật khẩu hiện tại.');
+    }
+    if (changingEmail) {
+      await this.accountEmail.rateLimit('change-email', payload.sub, email);
+      const owner = await this.authRepository.findUserByEmail(email);
+      if (owner && owner.userId !== payload.sub) throw new ConflictException('Email đã được sử dụng.');
+    }
     const passwordHash = changingPassword
       ? this.hashPassword(this.validatePassword(input.password, input.confirmPassword))
       : undefined;
 
     let user: Awaited<ReturnType<AuthRepository['updateProfile']>>;
     try {
-      user = await this.authRepository.updateProfile(payload.sub, { ...profile, email, passwordHash });
+      user = await this.authRepository.updateProfile(payload.sub, { ...profile, email: current.email, passwordHash });
     } catch (error) {
-      if (this.databaseErrorCode(error) === '23505') {
+      if (isUniqueViolation(error)) {
         throw new ConflictException('Email đã được sử dụng.');
       }
       throw error;
@@ -191,8 +231,8 @@ export class AuthService {
       throw new UnauthorizedException('Tài khoản không còn hoạt động.');
     }
 
-    if (passwordHash) {
-      await this.authRepository.revokeOtherSessions(payload.sub, payload.sid);
+    if (changingEmail) {
+      await this.accountEmail.issue(payload.sub, 'verify-email', email);
     }
 
     return this.toAuthUser(user);
@@ -382,7 +422,7 @@ export class AuthService {
   }
 
   private validateEmail(value: string | undefined) {
-    const email = value?.trim().toLowerCase();
+    const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
     if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new BadRequestException('Email không hợp lệ.');
     }
@@ -391,7 +431,7 @@ export class AuthService {
   }
 
   private validatePassword(password: string | undefined, confirmPassword: string | undefined) {
-    if (!password || password.length < 8 || password.length > 128) {
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
       throw new BadRequestException('Mật khẩu phải có từ 8 đến 128 ký tự.');
     }
 

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { MailService } from '../mail/mail.service';
 import type { GovernanceRole } from '../auth/authorization/role-permission.matrix';
 
 export interface ManagedUser {
@@ -17,7 +18,7 @@ export interface ManagedUser {
 
 @Injectable()
 export class UserManagementRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly mail: MailService) {}
 
   async list(search: string) {
     const pattern = `%${search}%`;
@@ -71,19 +72,25 @@ export class UserManagementRepository {
   }
 
   async updateStatus(userId: string, isActive: boolean) {
-    await this.prisma.$executeRaw`
+    await this.prisma.$transaction(async tx => {
+    const changed = await tx.$queryRaw<{ email: string }[]>`
       UPDATE app_users
       SET is_active = ${isActive}, updated_at = NOW()
-      WHERE user_id = ${userId}::uuid
+      WHERE user_id = ${userId}::uuid AND is_active IS DISTINCT FROM ${isActive}
+      RETURNING email
     `;
 
     if (!isActive) {
-      await this.prisma.$executeRaw`
+      await tx.$executeRaw`UPDATE account_email_tokens SET used_at=now() WHERE user_id=${userId}::uuid AND used_at IS NULL`;
+      await tx.$executeRaw`
         UPDATE auth_sessions
         SET revoked_at = COALESCE(revoked_at, NOW())
         WHERE user_id = ${userId}::uuid
       `;
     }
+
+    if (changed[0]) await this.mail.enqueue(changed[0].email, 'account-status', { active: isActive }, tx);
+    });
 
     return this.findById(userId);
   }

@@ -1,4 +1,5 @@
 import { Routes } from '@angular/router';
+import { EmailAccountPage } from './pages/email-account/email-account.page';
 import { HomePage } from './pages/home/home.page';
 import { MapPage } from './pages/map/map.page';
 import { NationalParkDetailPage } from './pages/map/national-park/national-park-detail.page';
@@ -17,6 +18,10 @@ import { AccountPage } from './pages/account/account.page';
 import { AssistantBotPage } from './pages/assistantbot/assistantbot.page';
 
 export const routes: Routes = [
+  { path: 'verify-email', component: EmailAccountPage, data: { mode: 'verify-email' }, title: 'Xác thực email' },
+  { path: 'verify-email', component: EmailAccountPage, data: { mode: 'verify-email' }, title: 'Xác thực email' },
+  { path: 'reset-password', component: EmailAccountPage, data: { mode: 'reset-password' }, title: 'Đặt lại mật khẩu' },
+  { path: 'forgot-password', component: EmailAccountPage, data: { mode: 'forgot-password' }, title: 'Quên mật khẩu' },
   {
     path: 'assistantbot',
     component: AssistantBotPage,

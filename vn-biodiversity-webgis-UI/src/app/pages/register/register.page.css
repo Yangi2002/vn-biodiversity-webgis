@@ -18,4 +18,12 @@ button:disabled { cursor: wait; opacity: .7; }
 .auth-error { margin: 0; color: #b42318; font-weight: 700; }
 footer { margin-top: 20px; text-align: center; }
 footer a { color: #08723c; font-weight: 900; }
+.registration-confirmation { margin-top: 28px; text-align: center; color: #284d3d; }
+.registration-confirmation h1 { color: #10251d; font-size: 1.65rem; }
+.registration-confirmation p { line-height: 1.6; overflow-wrap: anywhere; }
+.confirmation-icon { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: #e7f4ec; color: #177a4d; font-size: 2rem; }
+.confirmation-hint { color: #52685d; font-size: .9rem; }
+.confirmation-actions { display: grid; gap: 12px; margin-top: 24px; }
+.confirmation-login { display: grid; place-items: center; min-height: 48px; border-radius: 6px; background: #177a4d; color: #fff; font-weight: 800; text-decoration: none; }
+.resend-button { background: transparent; color: #177a4d; border: 1px solid #b9d9c6; }
 @media (max-width: 640px) { .auth-page { padding: 16px; } form { grid-template-columns: 1fr; } .full-width { grid-column: auto; } }

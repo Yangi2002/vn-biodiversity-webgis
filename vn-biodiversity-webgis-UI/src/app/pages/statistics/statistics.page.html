@@ -115,7 +115,7 @@
           <input name="speciesTerm" [(ngModel)]="speciesTerm" (keydown.enter)="$event.preventDefault(); findSpecies()" placeholder="Tên hoặc mã loài" />
         </label>
         <button type="button" class="ghost-button" (click)="findSpecies()">Tìm loài</button>
-        @if (speciesOptions().length) {
+        @if (speciesOptions().length && activeSection() !== 'comparison') {
           <select #speciesSelect aria-label="Chọn loài" [disabled]="species().length >= 20"
             (change)="addSpecies(speciesSelect.value); speciesSelect.value = ''">
             <option value="">Chọn loài (tối đa 20)</option>
@@ -183,19 +183,90 @@
     }
     @if (displayedSection() === activeSection()) {
     @if (activeSection() === 'comparison') {
+      <article class="panel analysis comparison">
+        <h2>Chọn tập loài để so sánh</h2>
+        <details class="species-selection" [open]="speciesPanelOpen()">
+          <summary>Chọn riêng loài từ danh mục · {{ species().length }}/20 đã chọn</summary>
+          <button class="ghost-button" [disabled]="speciesBusy()" (click)="findSpecies()">Tải danh sách theo phân loại</button>
+          @if (speciesBusy()) { <p role="status">Đang tìm loài...</p> }
+          @if (speciesTotal()) { <p>{{ speciesTotal() | number }} loài · trang {{ speciesPage() }}/{{ speciesTotalPages() }}</p> }
+          <div class="species-choices">
+            @for (item of speciesOptions(); track speciesKey(item)) {
+              <label>
+                <input type="checkbox" [checked]="isSpeciesSelected(item)"
+                  [disabled]="!isSpeciesSelected(item) && species().length >= 20"
+                  (change)="toggleComparisonSpecies(item, $any($event.target).checked)" />
+                <span><strong>{{ item.vietnameseName || item.scientificName }}</strong>
+                  @if (item.vietnameseName && item.scientificName) { <small>{{ item.scientificName }}</small> }
+                </span>
+              </label>
+            }
+          </div>
+          @if (speciesTotalPages() > 1) {
+            <nav class="pagination" aria-label="Kết quả tìm loài">
+              <button class="ghost-button" [disabled]="speciesBusy() || speciesPage() <= 1" (click)="findSpecies(speciesPage() - 1)">Trang trước</button>
+              <span>{{ speciesPage() }}/{{ speciesTotalPages() }}</span>
+              <button class="ghost-button" [disabled]="speciesBusy() || speciesPage() >= speciesTotalPages()" (click)="findSpecies(speciesPage() + 1)">Trang sau</button>
+            </nav>
+          }
+          @if (species().length) { <button class="ghost-button" (click)="species.set([])">Dùng toàn bộ loài theo bộ lọc</button> }
+          <button class="primary-button" [disabled]="isLoading()" (click)="loadDashboard()">Cập nhật so sánh</button>
+        </details>
+      </article>
       <article class="panel analysis">
-        <h2>Tỷ lệ ghi nhận từng loài theo tỉnh, thành</h2>
-        <p>Mỗi hàng là một loài, mỗi cột là một tỉnh hoặc thành phố. Đọc ngang để so sánh cùng một loài giữa các vùng,
-          đọc dọc để so sánh các loài trong cùng một vùng.</p>
-        <p>Chọn tối đa 20 loài và 20 vùng. Nếu để trống, hệ thống chọn tối đa 8 vùng có nhiều ghi nhận nhất
-          và 8 loài có nhiều ghi nhận nhất trong các vùng đó.</p>
+        <h2>Ghi nhận của loài theo tỉnh, thành</h2>
+
         @if (data.comparison; as comparison) {
           @if (!comparison.species.length) { <p>Không có ghi nhận phù hợp với bộ lọc.</p> }
           @else {
-            <p class="comparison-guide">
-              <strong>Số in đậm</strong> là số ghi nhận của loài. <strong>Tỷ lệ</strong> là phần trăm số ghi nhận của loài
-              trong tổng số ghi nhận của vùng sau khi lọc. Khoảng trong ngoặc là khoảng tin cậy 95% của tỷ lệ này.
-            </p>
+            <details class="comparison-help">
+              <summary>Hướng dẫn so sánh</summary>
+              <div class="comparison-help-content">
+                <p><strong>Phạm vi đã áp dụng</strong> — {{ appliedComparison() }}</p>
+                <p>Dùng nhóm sinh vật, lớp, bộ, họ, chi và vùng ở bộ lọc để thu hẹp phạm vi.
+                  Bấm Cập nhật để so sánh toàn bộ loài thỏa bộ lọc. Để chọn riêng, tìm tên ở ô Chọn loài
+                  hoặc tải danh sách theo phân loại, đánh dấu loài rồi bấm Cập nhật so sánh.</p>
+                <p>
+                  @if (appliedManualSpecies()) { Tập so sánh gồm {{ comparison.species.length }} loài được chọn riêng. }
+                  @else {
+                    Tập so sánh gồm {{ comparison.availableSpecies | number }} loài trong
+                    {{ comparison.regions.length }} vùng hiển thị. Ma trận trình bày {{ comparison.species.length }} loài có nhiều ghi nhận nhất.
+                  }
+                  Có {{ comparison.availableRegions }} vùng có dữ liệu. Khi chưa chọn vùng, hiển thị tối đa 8 vùng có nhiều ghi nhận nhất.
+                </p>
+                <p>Mỗi hàng là một loài, mỗi cột là một vùng. Đọc ngang để đối chiếu cùng loài giữa các vùng,
+                  đọc dọc để đối chiếu các loài trong cùng vùng. Màu đậm thể hiện giá trị lớn hơn.</p>
+                <p>
+                  @switch (comparisonMetric()) {
+                    @case ('count') { Mỗi ô là số bản ghi quan sát của loài tại vùng đó. Mỗi bản ghi được tính một lần cho mỗi loài. }
+                    @case ('share') { Mỗi ô = số ghi nhận của loài ÷ tổng ghi nhận của vùng sau khi lọc × 100%. Mẫu số nằm dưới tên vùng. }
+                    @case ('presence') { “Có ghi nhận” nghĩa là có bản ghi phù hợp. “Chưa ghi nhận” nghĩa là chưa có bản ghi trong bộ lọc. }
+                  }
+                </p>
+                <p>
+                  @if (appliedManualSpecies()) { Bảng tổng hợp vùng tính nhóm loài được chọn riêng. }
+                  @else { Bảng tổng hợp vùng tính toàn bộ loài thỏa bộ lọc, kể cả loài ngoài ma trận. }
+                  Mỗi ghi nhận chỉ tính một lần cho cả nhóm. Chênh lệch là tỷ lệ nhóm tại từng vùng trừ tỷ lệ tại
+                  {{ comparison.regions[0].region }}.
+                </p>
+                @if (!appliedManualSpecies()) {
+                  <p>Tỷ lệ nhóm bằng 100% vì mẫu số áp dụng cùng bộ lọc loài. Dùng số loài và số ghi nhận để đối chiếu vùng,
+                    hoặc chọn riêng loài để so tỷ lệ của chúng trong tập đã lọc.</p>
+                }
+                <p>Khoảng tin cậy Wilson 95% giả định các ghi nhận độc lập. Số ghi nhận chịu ảnh hưởng của mức độ khảo sát,
+                  không phản ánh số cá thể hay mật độ quần thể tự nhiên.</p>
+              </div>
+            </details>
+            <div class="comparison-toolbar">
+              <label>Chỉ số trong ma trận
+                <select [ngModel]="comparisonMetric()" (ngModelChange)="comparisonMetric.set($event)">
+                  <option value="count">Số ghi nhận</option>
+                  <option value="share">Tỷ lệ ghi nhận trong vùng (%)</option>
+                  <option value="presence">Có / chưa có ghi nhận</option>
+                </select>
+              </label>
+              <label><input type="checkbox" [ngModel]="showIntervals()" (ngModelChange)="showIntervals.set($event)" /> Hiện khoảng tin cậy 95%</label>
+            </div>
             <div class="table-scroll comparison-matrix">
               <table>
                 <thead><tr><th>Loài</th>
@@ -205,9 +276,10 @@
                   @for (item of comparison.species; track item.key) {
                     <tr><th scope="row">{{ comparisonName(item) }}</th>
                       @for (cell of item.cells; track $index) {
-                        <td>
+                        <td [style.background]="comparisonColor(cell)">
                           @if (cell.total) {
-                            <strong>{{ cell.count | number }}</strong><small>{{ formatEstimate(cell) }}</small>
+                            <strong>{{ cellLabel(cell) }}</strong>
+                            @if (showIntervals()) { <small>{{ formatEstimate(cell) }} · KTC 95%</small> }
                           } @else { Không có mẫu }
                         </td>
                       }
@@ -217,11 +289,9 @@
               </table>
             </div>
             <h2>So sánh nhóm loài giữa các vùng</h2>
-            <p>Nhóm gồm các loài trong ma trận. Mỗi ghi nhận chỉ tính một lần cho cả nhóm, kể cả khi liên kết với nhiều loài.
-              Chênh lệch là tỷ lệ của nhóm tại từng vùng trừ tỷ lệ tại {{ comparison.regions[0].region }}.</p>
             <div class="table-scroll">
               <table>
-                <thead><tr><th>Vùng</th><th>Số loài đã chọn có ghi nhận</th><th>Ghi nhận nhóm / tổng vùng</th>
+                <thead><tr><th>Vùng</th><th>Số loài có ghi nhận trong tập so sánh</th><th>Ghi nhận nhóm / tổng vùng</th>
                   <th>Tỷ lệ và KTC 95%</th><th>So với {{ comparison.regions[0].region }} (điểm %)</th></tr></thead>
                 <tbody>
                   @for (area of comparison.regions; track area.region) {
@@ -234,8 +304,6 @@
                 </tbody>
               </table>
             </div>
-            <p>Khoảng tin cậy Wilson 95% giả định các ghi nhận độc lập. Tỷ lệ mô tả dữ liệu đã thu thập,
-              không phản ánh số cá thể hay mật độ quần thể trong tự nhiên.</p>
           }
         }
       </article>
