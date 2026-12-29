@@ -1,3 +1,4 @@
+import { catalogRevision } from '../common/utils/catalog-revision';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { stableCacheKey, TtlCache } from '../common/utils/ttl-cache.util';
 import { isSpeciesSourceTable } from '../species/types/species-source.type';
@@ -30,7 +31,7 @@ export class ConservationService {
       throw new BadRequestException('Invalid species source table.');
     }
 
-    const cacheKey = stableCacheKey('conservation:endangered', { filter, limit, page });
+    const cacheKey = stableCacheKey('conservation:endangered', { catalogRevision, filter, limit, page });
     const cached = this.cache.get(cacheKey);
 
     if (cached) {

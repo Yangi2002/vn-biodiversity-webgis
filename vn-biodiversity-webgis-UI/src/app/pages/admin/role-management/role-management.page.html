@@ -6,7 +6,7 @@
       <div>
         <p>Phân quyền hệ thống</p>
         <h1>Vai trò và ma trận quyền</h1>
-        <span>Administrator luôn có toàn quyền. Ma trận bên dưới chỉ cấu hình các vai trò còn lại.</span>
+        <span>Administrator có toàn quyền. Anonymous chỉ xem dữ liệu đã công bố.</span>
       </div>
       <button type="button" (click)="loadRoleMatrix()">Tải lại</button>
     </section>
@@ -69,7 +69,7 @@
                       <input
                         type="checkbox"
                         [checked]="hasPermission(role, permission.code)"
-                        [disabled]="pendingRole() === role.code"
+                        [disabled]="pendingRole() === role.code || (role.code === 'registered-user' && !permission.code.startsWith('species.view.'))"
                         [attr.aria-label]="'Cấp quyền ' + permission.label + ' cho ' + role.label"
                         (change)="togglePermission(role, permission.code, $any($event.target).checked)"
                       />

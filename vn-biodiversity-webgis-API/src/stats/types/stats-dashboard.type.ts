@@ -1,5 +1,8 @@
+import type { compareRegions } from '../comparison';
 export interface StatsDashboard {
   summary: StatsSummary;
+  comparison: ReturnType<typeof compareRegions> | null;
+  hasNext: boolean;
   speciesGroups: StatsGroupMetric[];
   occurrencesByYear: StatsYearMetric[];
   occurrencesByRegion: StatsRegionMetric[];

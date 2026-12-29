@@ -1,0 +1,13 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "region_id": "example-context-point-not-species-observation",
+        "note": "Illustrative input only. Replace with verified study polygons or occurrence coordinates."
+      },
+      "geometry": {"type": "Point", "coordinates": [105.95, 10.25]}
+    }
+  ]
+}

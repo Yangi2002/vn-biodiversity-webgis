@@ -1,0 +1,123 @@
+// Prisma 7 schema for the GEE module only. Apply create_schema.sql via import_gee.py.
+// DO NOT use db push/migrate against the full operational DB with this partial schema.
+// The gbif_occurrences model below represents an existing table; it is NOT created here.
+generator client {
+  provider = "prisma-client-js"
+  output   = "./generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model gee_sources {
+  source_id   String @id
+  asset_id    String
+  catalog_url String
+  definition  Json
+  observations gee_observations[]
+}
+
+model gee_boundaries {
+  boundary_sha256 String @id @db.VarChar(64)
+  country_code    String @default("VN") @db.VarChar(2)
+  source          String
+  geometry_json   Json
+  boundary_geom   Unsupported("geometry(MultiPolygon,4326)")
+  regions         gee_regions[]
+}
+
+model gee_regions {
+  region_key       String @id @db.VarChar(64)
+  source_region_id String
+  boundary_sha256  String @db.VarChar(64)
+  geometry_json    Json
+  buffer_m         Float?
+  input_geom       Unsupported("geometry(Geometry,4326)")
+  aoi_geom         Unsupported("geometry(MultiPolygon,4326)")
+  geometry_method  String
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  boundary         gee_boundaries @relation(fields: [boundary_sha256], references: [boundary_sha256], onDelete: Restrict, onUpdate: NoAction)
+  runs             gee_run_regions[]
+  occurrences      gee_region_occurrences[]
+
+  @@index([source_region_id])
+}
+
+model gee_runs {
+  run_id         String @id @db.VarChar(64)
+  plan_sha256    String @db.VarChar(64)
+  code_sha256    String @db.VarChar(64)
+  analysis_start DateTime @db.Date
+  analysis_end   DateTime @db.Date
+  completed_jobs Int
+  record_count   Int
+  finished_at    DateTime @db.Timestamptz(6)
+  imported_at    DateTime @default(now()) @db.Timestamptz(6)
+  plan           Json
+  manifest       Json
+  regions        gee_run_regions[]
+
+  @@index([plan_sha256])
+}
+
+model gee_run_regions {
+  run_id          String @db.VarChar(64)
+  region_key      String @db.VarChar(64)
+  input_properties Json
+  run             gee_runs @relation(fields: [run_id], references: [run_id], onDelete: Restrict, onUpdate: NoAction)
+  region          gee_regions @relation(fields: [region_key], references: [region_key], onDelete: Restrict, onUpdate: NoAction)
+  observations    gee_observations[]
+
+  @@id([run_id, region_key])
+  @@index([region_key])
+}
+
+model gee_observations {
+  run_id           String @db.VarChar(64)
+  evidence_id      String @db.VarChar(64)
+  region_key       String @db.VarChar(64)
+  source_id        String
+  job_id           String
+  period_start     DateTime? @db.Date
+  period_end       DateTime? @db.Date
+  static_reference Boolean
+  reference_start  DateTime? @db.Date
+  reference_end    DateTime? @db.Date
+  status           String
+  scale_m          Float
+  gee_area_m2      Float?
+  statistics       Json
+  valid_pixel_fraction Json
+  units            Json
+  imagery          Json
+  method           String
+  retrieved_at     DateTime @db.Timestamptz(6)
+  raw_record       Json
+  supplemental_evidence Json @default("[]")
+  run_region       gee_run_regions @relation(fields: [run_id, region_key], references: [run_id, region_key], onDelete: Restrict, onUpdate: NoAction)
+  source           gee_sources @relation(fields: [source_id], references: [source_id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([run_id, evidence_id])
+  @@unique([run_id, region_key, source_id, job_id])
+  @@index([region_key, source_id, period_start])
+  @@index([source_id, status])
+}
+
+model gee_region_occurrences {
+  region_key         String @db.VarChar(64)
+  gbif_occurrence_key BigInt
+  link_kind          String @default("anchor")
+  region             gee_regions @relation(fields: [region_key], references: [region_key], onDelete: Restrict, onUpdate: NoAction)
+  occurrence         gbif_occurrences @relation(fields: [gbif_occurrence_key], references: [gbif_occurrence_key], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([region_key, gbif_occurrence_key])
+  @@index([gbif_occurrence_key])
+}
+
+// Existing operational table: intentionally only its primary key is represented.
+model gbif_occurrences {
+  gbif_occurrence_key BigInt @id
+  gee_regions gee_region_occurrences[]
+}
+

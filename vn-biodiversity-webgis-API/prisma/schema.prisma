@@ -20,6 +20,28 @@ model app_users {
   updated_at    DateTime        @default(now()) @db.Timestamptz(6)
   auth_sessions auth_sessions[]
   user_roles    user_roles[]
+  assistant_chat_sessions assistant_chat_sessions[]
+}
+
+model assistant_chat_sessions {
+  session_id String   @id @db.Uuid
+  user_id    String   @db.Uuid
+  turn_count Int      @default(0)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+  user       app_users @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  turns      assistant_chat_turns[]
+
+  @@index([user_id, updated_at(sort: Desc), session_id], map: "assistant_chat_sessions_user_recent")
+}
+
+model assistant_chat_turns {
+  session_id String @db.Uuid
+  position   Int
+  question   String
+  result     Json
+  session    assistant_chat_sessions @relation(fields: [session_id], references: [session_id], onDelete: Cascade)
+
+  @@id([session_id, position])
 }
 
 model auth_sessions {

@@ -1,9 +1,12 @@
+import { UseGuards, Req } from '@nestjs/common';
+import { SpeciesReadGuard, type SpeciesReadRequest } from '../auth/guards/species-read.guard';
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import type { OccurrenceCellDetailQueryDto } from './dto/occurrence-cell-detail-query.dto';
 import type { OccurrenceOverviewQueryDto } from './dto/occurrence-overview-query.dto';
 import type { SpeciesOccurrenceQueryDto } from './dto/species-occurrence-query.dto';
 import { OccurrenceService } from './occurrence.service';
 
+@UseGuards(SpeciesReadGuard)
 @Controller('occurrences')
 export class OccurrenceController {
   constructor(private readonly occurrenceService: OccurrenceService) {}
@@ -21,10 +24,11 @@ export class OccurrenceController {
 
   @Get('species/:sourceTable/:speciesId')
   getSpeciesOccurrences(
+    @Req() request: SpeciesReadRequest,
     @Param('sourceTable') sourceTable: string,
     @Param('speciesId') speciesId: string,
     @Query() query: SpeciesOccurrenceQueryDto,
   ) {
-    return this.occurrenceService.getSpeciesOccurrences(sourceTable, speciesId, query);
+    return this.occurrenceService.getSpeciesOccurrences(sourceTable, speciesId, query, request.fullSpeciesView);
   }
 }

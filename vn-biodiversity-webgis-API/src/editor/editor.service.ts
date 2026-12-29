@@ -116,8 +116,10 @@ export class EditorService {
           ...body.rows![row.rowNumber - 1],
           sourceTable: row.sourceTable,
         });
+        const fields = Object.fromEntries(Object.entries(draft).filter(([, value]) => value));
         return {
-          draft: { ...draft, references: draft.references || body.fileName?.trim() },
+          draft: { ...fields, sourceTable: draft.sourceTable, speciesId: draft.speciesId,
+            references: draft.references || (row.recommendedAction === 'create' ? body.fileName?.trim() : undefined) },
           action: row.recommendedAction === 'update' ? 'update' as const : 'import' as const,
         };
       });
@@ -217,6 +219,9 @@ export class EditorService {
     const changes = compareTarget ? this.changedFields(draft, compareTarget, mode === 'import') : [];
 
     if (conflictingName) errors.push(`Tên khoa học đã thuộc mã loài ${conflictingName.speciesId}.`);
+    if (existingById && existingById.speciesId !== speciesId) {
+      errors.push('Mã loài phải đúng chữ hoa và chữ thường của hồ sơ hiện tại.');
+    }
     if (mode === 'update' && !existingById) {
       errors.push('Không tìm thấy mã loài cần cập nhật trong nhóm dữ liệu này.');
     }
@@ -309,7 +314,10 @@ export class EditorService {
     }
     if (!scientificName) throw new BadRequestException('Tên khoa học là bắt buộc.');
 
-    return { ...normalized, sourceTable, speciesId, scientificName };
+    const fields = Object.fromEntries(FIELD_DEFINITIONS
+      .filter(({field}) => normalized[field] !== undefined)
+      .map(({field}) => [field, this.text(normalized[field])]));
+    return { ...fields, sourceTable, speciesId, scientificName };
   }
 
   private normalize(body: EditorSpeciesDraft): EditorSpeciesDraft {

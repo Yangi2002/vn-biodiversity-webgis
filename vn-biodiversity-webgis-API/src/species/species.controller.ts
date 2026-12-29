@@ -1,8 +1,11 @@
+import { UseGuards, Req } from '@nestjs/common';
+import { SpeciesReadGuard, type SpeciesReadRequest } from '../auth/guards/species-read.guard';
 import { Controller, Get, Header, Param, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import type { SpeciesSearchQueryDto } from './dto/species-search-query.dto';
 import { SpeciesService } from './species.service';
 
+@UseGuards(SpeciesReadGuard)
 @Controller('species')
 export class SpeciesController {
   constructor(private readonly speciesService: SpeciesService) {}
@@ -13,7 +16,6 @@ export class SpeciesController {
   }
 
   @Get('keywords/:keywordId/images/:imageOrder')
-  @Header('Cache-Control', 'public, max-age=86400')
   async getKeywordImageByOrder(
     @Param('keywordId') keywordId: string,
     @Param('imageOrder') imageOrder: string,
@@ -26,12 +28,11 @@ export class SpeciesController {
 
   @Get(':sourceTable/:speciesId')
   @Header('Cache-Control', 'no-store')
-  getDetail(@Param('sourceTable') sourceTable: string, @Param('speciesId') speciesId: string) {
-    return this.speciesService.getDetail(sourceTable, speciesId);
+  getDetail(@Req() request: SpeciesReadRequest, @Param('sourceTable') sourceTable: string, @Param('speciesId') speciesId: string) {
+    return this.speciesService.getDetail(sourceTable, speciesId, request.fullSpeciesView);
   }
 
   @Get(':sourceTable/:speciesId/image')
-  @Header('Cache-Control', 'public, max-age=86400')
   async getPrimaryImage(
     @Param('sourceTable') sourceTable: string,
     @Param('speciesId') speciesId: string,
@@ -43,7 +44,6 @@ export class SpeciesController {
   }
 
   @Get(':sourceTable/:speciesId/showpic-images/:imageOrder')
-  @Header('Cache-Control', 'no-cache')
   async getShowpicImageByOrder(
     @Param('sourceTable') sourceTable: string,
     @Param('speciesId') speciesId: string,
@@ -56,7 +56,6 @@ export class SpeciesController {
   }
 
   @Get(':sourceTable/:speciesId/images/:imageOrder')
-  @Header('Cache-Control', 'public, max-age=86400')
   async getImageByOrder(
     @Param('sourceTable') sourceTable: string,
     @Param('speciesId') speciesId: string,

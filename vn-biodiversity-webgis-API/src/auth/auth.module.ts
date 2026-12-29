@@ -1,3 +1,4 @@
+import { SpeciesReadGuard } from './guards/species-read.guard';
 import { Module } from '@nestjs/common';
 import { AuthController } from './auth.controller';
 import { AuthRepository } from './auth.repository';
@@ -8,7 +9,7 @@ import { RolesGuard } from './guards/roles.guard';
 
 @Module({
   controllers: [AuthController],
-  providers: [AuthService, AuthRepository, JwtAuthGuard, PermissionsGuard, RolesGuard],
-  exports: [AuthService, JwtAuthGuard, PermissionsGuard, RolesGuard],
+  providers: [AuthService, AuthRepository, JwtAuthGuard, PermissionsGuard, RolesGuard, SpeciesReadGuard],
+  exports: [AuthService, JwtAuthGuard, PermissionsGuard, RolesGuard, SpeciesReadGuard],
 })
 export class AuthModule {}

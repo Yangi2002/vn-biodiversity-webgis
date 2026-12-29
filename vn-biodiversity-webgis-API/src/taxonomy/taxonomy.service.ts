@@ -1,3 +1,4 @@
+import { catalogRevision } from '../common/utils/catalog-revision';
 import { Injectable } from '@nestjs/common';
 import type { TaxonomySearchQueryDto } from './dto/taxonomy-search-query.dto';
 import { TaxonomyRepository } from './taxonomy.repository';
@@ -17,7 +18,7 @@ export class TaxonomyService {
     const page = this.parsePositiveInteger(query.page, 1);
     const limit = Math.min(this.parsePositiveInteger(query.limit, 20), 60);
     const offset = (page - 1) * limit;
-    const cacheKey = stableCacheKey('taxonomy:search', { limit, page, q, rank });
+    const cacheKey = stableCacheKey('taxonomy:search', { catalogRevision, limit, page, q, rank });
     const cachedResponse = this.searchCache.get(cacheKey);
 
     if (cachedResponse) {
@@ -46,7 +47,7 @@ export class TaxonomyService {
   }
 
   async treeRoots(): Promise<TaxonomyTreeNode[]> {
-    const cacheKey = 'taxonomy:tree:root';
+    const cacheKey = `taxonomy:tree:root:${catalogRevision}`;
     const cachedResponse = this.treeCache.get(cacheKey);
 
     if (cachedResponse) {
@@ -65,7 +66,7 @@ export class TaxonomyService {
       return [];
     }
 
-    const cacheKey = stableCacheKey('taxonomy:tree:children', { taxonId: normalizedTaxonId });
+    const cacheKey = stableCacheKey('taxonomy:tree:children', { catalogRevision, taxonId: normalizedTaxonId });
     const cachedResponse = this.treeCache.get(cacheKey);
 
     if (cachedResponse) {
@@ -84,7 +85,7 @@ export class TaxonomyService {
       return [];
     }
 
-    const cacheKey = stableCacheKey('taxonomy:tree:path', { taxonId: normalizedTaxonId });
+    const cacheKey = stableCacheKey('taxonomy:tree:path', { catalogRevision, taxonId: normalizedTaxonId });
     const cachedResponse = this.treeCache.get(cacheKey);
 
     if (cachedResponse) {

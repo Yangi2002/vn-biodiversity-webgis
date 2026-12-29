@@ -1,4 +1,7 @@
-import { DecimalPipe, isPlatformBrowser } from '@angular/common';
+import { SpeciesService } from '../../data-access/services/species.service';
+import type { SpeciesSearchItem } from '../../data-access/models/species.model';
+import type { Estimate } from '../../data-access/models/stats.model';
+import { DecimalPipe, isPlatformBrowser, NgTemplateOutlet } from '@angular/common';
 import { Component, computed, DestroyRef, inject, PLATFORM_ID, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -43,7 +46,7 @@ type RegionYearGroup = {
   totalSpecies: number;
   years: StatsRegionYearMetric[];
 };
-type DashboardSection = 'composition' | 'temporal' | 'taxonomy' | 'reserves' | 'iucn';
+type DashboardSection = NonNullable<StatsDashboardQueryDto['section']>;
 type TaxonomyGroupKey = Exclude<SourceGroupFilter, 'all'>;
 type TaxonomyMatrixRow = {
   orderName: string;
@@ -55,6 +58,7 @@ type TaxonomyMatrixRow = {
   selector: 'app-statistics-page',
   imports: [
     DecimalPipe,
+    NgTemplateOutlet,
     FormsModule,
     RouterLink,
     DashboardMetricStripComponent,
@@ -82,10 +86,29 @@ export class StatisticsPage {
   readonly basisOfRecord = signal('all');
   readonly hasImage = signal<ImageFilter>('all');
   readonly search = signal('');
+  private readonly speciesService = inject(SpeciesService);
+  readonly regionOptions = signal<string[]>([]);
+  readonly regions = signal<string[]>([]);
+  readonly species = signal<SpeciesSearchItem[]>([]);
+  readonly speciesOptions = signal<SpeciesSearchItem[]>([]);
+  readonly speciesMessage = signal('');
+  readonly rank = signal<NonNullable<StatsDashboardQueryDto['rank']>>('order');
+  readonly rankNames = { class: 'Lớp', order: 'Bộ', family: 'Họ', genus: 'Chi' };
+  readonly page = signal(1);
+  readonly taxonomyFilters = [
+    { key: 'className', label: 'Lớp' }, { key: 'order', label: 'Bộ' },
+    { key: 'family', label: 'Họ' }, { key: 'genus', label: 'Chi' },
+    { key: 'qualityGrade', label: 'Chất lượng ghi nhận' },
+  ] as const;
+  filters = { className: '', order: '', family: '', genus: '', qualityGrade: '' };
+  speciesTerm = '';
   readonly reserveId = signal('');
   readonly reserveOptions = signal<Array<{ sourceId: string; name: string }>>([]);
+  readonly reserveName = computed(() =>
+    this.reserveOptions().find(item => item.sourceId === this.reserveId())?.name ?? '');
   readonly basisOptions = signal<string[]>([]);
   readonly activeSection = signal<DashboardSection>('composition');
+  readonly displayedSection = signal<DashboardSection>('composition');
   readonly selectedIucnCategory = signal('all');
   readonly activeTab = signal<'overview' | 'group-detail'>('overview');
   readonly groupVisualMode = signal<'bar' | 'donut'>('bar');
@@ -155,7 +178,7 @@ export class StatisticsPage {
     return [
       { label: 'Tổng số loài', value: summary.totalSpecies },
       { label: 'Occurrence', value: summary.totalOccurrences },
-      { label: 'Vùng ghi nhận', value: summary.totalRegions },
+      { label: 'Tỉnh, thành ghi nhận', value: summary.totalRegions },
       { label: 'Occurrence có ảnh', value: summary.imageCount },
     ];
   });
@@ -163,6 +186,8 @@ export class StatisticsPage {
   constructor() {
     if (this.isBrowser) {
       this.loadDashboard();
+      this.statsService.getRegionOptions().pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({ next: items => this.regionOptions.set(items), error: () => this.errorMessage.set('Không tải được danh sách vùng.') });
       this.statsService
         .getReserveOptions()
         .pipe(takeUntilDestroyed(this.destroyRef))
@@ -173,7 +198,58 @@ export class StatisticsPage {
     this.isLoading.set(false);
   }
 
-  loadDashboard(): void {
+  findSpecies() {
+    this.speciesMessage.set('');
+    this.speciesService.search({ q: this.speciesTerm, limit: 24 }).pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: result => {
+          this.speciesOptions.set(result.items);
+          if (!result.items.length) this.speciesMessage.set('Không tìm thấy loài.');
+        },
+        error: () => this.speciesMessage.set('Không tải được danh sách loài.'),
+      });
+  }
+
+  addSpecies(key: string) {
+    const item = this.speciesOptions().find(row => this.speciesKey(row) === key);
+    if (item && this.species().length < 20 && !this.species().some(row => this.speciesKey(row) === key)) {
+      this.species.update(items => [...items, item]);
+    }
+  }
+
+  speciesKey(item: SpeciesSearchItem) {
+    return item.sourceTable + ':' + item.speciesId;
+  }
+
+  removeSpecies(item: SpeciesSearchItem) {
+    this.species.update(items => items.filter(row => row !== item));
+  }
+
+  removeRegion(region: string) {
+    this.regions.update(items => items.filter(row => row !== region));
+  }
+
+  addRegion(region: string) {
+    if (region && !this.regions().includes(region) && this.regions().length < 20) {
+      this.regions.update(items => [...items, region]);
+    }
+  }
+
+  comparisonName(item: { key: string; name: string }) {
+    if (item.name && item.name !== item.key && !item.key.endsWith(':' + item.name)) {
+      return item.name;
+    }
+    const selected = this.species().find(species => this.speciesKey(species) === item.key);
+    return selected?.scientificName || selected?.vietnameseName || 'Chưa rõ tên loài';
+  }
+
+  formatEstimate(estimate: Estimate) {
+    if (estimate.percent == null) return 'Không có mẫu';
+    const share = estimate.percent > 0 && estimate.percent < 0.05 ? '<0.1' : estimate.percent.toFixed(1);
+    return `${share}% (${estimate.lower?.toFixed(1)}–${estimate.upper?.toFixed(1)}%)`;
+  }
+
+  loadDashboard(page = 1): void {
     if (!this.isBrowser) {
       return;
     }
@@ -185,6 +261,11 @@ export class StatisticsPage {
 
     this.statsService
       .getDashboard({
+        ...this.filters,
+        regions: this.regions(),
+        speciesKeys: this.species().map(item => this.speciesKey(item)),
+        rank: this.rank(),
+        page: String(page),
         section: this.activeSection(),
         sourceGroup: appliedSourceGroup,
         yearFrom: String(this.yearFrom() ?? '').trim(),
@@ -201,9 +282,11 @@ export class StatisticsPage {
             return;
           }
 
+          this.page.set(page);
+          this.displayedSection.set(this.activeSection());
           this.dashboard.set(dashboard);
           if (dashboard.basisOfRecord.length) {
-            this.basisOptions.set(dashboard.basisOfRecord.map((item) => item.name));
+            this.basisOptions.update(options => [...new Set([...options, ...dashboard.basisOfRecord.map(item => item.name)])]);
           }
           this.appliedSourceGroup.set(appliedSourceGroup);
           this.isLoading.set(false);
@@ -213,7 +296,8 @@ export class StatisticsPage {
             return;
           }
 
-          this.errorMessage.set('Không tải được dữ liệu thống kê. Kiểm tra API hoặc kết nối database rồi thử lại.');
+          this.dashboard.set(null);
+          this.errorMessage.set('Không tải được dữ liệu thống kê. Kiểm tra bộ lọc và thử lại.');
           this.isLoading.set(false);
         },
       });
@@ -227,6 +311,12 @@ export class StatisticsPage {
     this.hasImage.set('all');
     this.search.set('');
     this.reserveId.set('');
+    this.filters = { className: '', order: '', family: '', genus: '', qualityGrade: '' };
+    this.regions.set([]);
+    this.species.set([]);
+    this.speciesOptions.set([]);
+    this.speciesTerm = '';
+    this.speciesMessage.set('');
     this.selectedIucnCategory.set('all');
     this.loadDashboard();
   }
@@ -265,6 +355,7 @@ export class StatisticsPage {
     }
 
     this.activeSection.set(section);
+    this.activeTab.set('overview');
     this.loadDashboard();
   }
 
@@ -285,15 +376,33 @@ export class StatisticsPage {
     this.loadDashboard();
   }
 
-  filterByTaxonomy(orderName: string, sourceGroup: TaxonomyGroupKey): void {
-    const isSelected = this.search() === orderName && this.sourceGroup() === sourceGroup;
-    this.search.set(isSelected ? '' : orderName);
+  filterByTaxonomy(orderName: string, sourceGroup: SourceGroupFilter): void {
+    const rank = this.rank();
+    const field = rank === 'class' ? 'className' : rank;
+    const isSelected = this.filters[field] === orderName && this.sourceGroup() === sourceGroup;
+    this.filters[field] = isSelected ? '' : orderName;
     this.sourceGroup.set(isSelected ? 'all' : sourceGroup);
     this.loadDashboard();
   }
 
   selectIucnCategory(category: string): void {
     this.selectedIucnCategory.set(this.selectedIucnCategory() === category ? 'all' : category);
+  }
+
+  basisLabel(value: string) {
+    const labels: Record<string, string> = {
+      HUMAN_OBSERVATION: 'Quan sát trực tiếp',
+      PRESERVED_SPECIMEN: 'Mẫu vật lưu trữ',
+      MACHINE_OBSERVATION: 'Quan sát bằng thiết bị',
+      MATERIAL_SAMPLE: 'Mẫu vật liệu',
+      LIVING_SPECIMEN: 'Mẫu vật sống',
+      OBSERVATION: 'Quan sát',
+      OCCURRENCE: 'Ghi nhận',
+      FOSSIL_SPECIMEN: 'Mẫu hóa thạch',
+      MATERIAL_CITATION: 'Trích dẫn mẫu vật',
+      UNKNOWN: 'Chưa rõ',
+    };
+    return labels[value] ?? value.replaceAll('_', ' ');
   }
 
   filterByBasisOfRecord(name: string): void {
@@ -306,15 +415,25 @@ export class StatisticsPage {
     this.loadDashboard();
   }
 
+  filterByRegion(region: string) {
+    this.regions.set([region]);
+    this.loadDashboard();
+  }
+
   filterByRegionYear(region: string, year: number): void {
-    this.search.set(region);
+    this.regions.set([region]);
     this.yearFrom.set(String(year));
     this.yearTo.set(String(year));
     this.loadDashboard();
   }
 
+  clearReserve() {
+    this.reserveId.set('');
+    this.loadDashboard();
+  }
+
   filterByReserve(reserve: StatsReserveMetric): void {
-    this.reserveId.set(reserve.sourceId);
+    this.reserveId.set(this.reserveId() === reserve.sourceId ? '' : reserve.sourceId);
     this.loadDashboard();
   }
 
@@ -345,7 +464,7 @@ export class StatisticsPage {
     if (filter === 'sourceGroup') {
       this.sourceGroup.set(selected.key as SourceGroupFilter);
     } else {
-      this.search.set(selected.key);
+      this.regions.set([selected.key]);
     }
 
     this.loadDashboard();
@@ -364,6 +483,10 @@ export class StatisticsPage {
       ['summary', 'totalOccurrences', String(dashboard.summary.totalOccurrences), ''],
       ['summary', 'totalRegions', String(dashboard.summary.totalRegions), ''],
       ['summary', 'imageCount', String(dashboard.summary.imageCount), ''],
+      ...dashboard.comparison?.species.flatMap(item => item.cells.map((cell, index) => [
+        'species_region', this.comparisonName(item) + ' / ' + dashboard.comparison!.regions[index].region,
+        String(cell.count), this.formatEstimate(cell),
+      ])) ?? [],
       ...dashboard.speciesGroups.map((item) => [
         'species_group',
         item.label,
@@ -391,7 +514,7 @@ export class StatisticsPage {
       ...dashboard.basisOfRecord.map((item) => ['basis_of_record', item.name, String(item.count), '']),
       ...dashboard.speciesRanking.map((item) => [
         'species_ranking',
-        item.vietnameseName || item.scientificName || item.speciesId,
+        item.vietnameseName || item.scientificName || 'Chưa rõ tên loài',
         String(item.occurrenceCount),
         item.family || '',
       ]),
@@ -403,12 +526,12 @@ export class StatisticsPage {
       ]),
       ...dashboard.iucnSpecies.map((item) => [
         'iucn_species',
-        item.vietnameseName || item.scientificName || item.speciesId,
+        item.vietnameseName || item.scientificName || 'Chưa rõ tên loài',
         item.category,
         item.criteria || '',
       ]),
     ];
-    const csv = rows.map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(',')).join('\r\n');
+    const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/^[=+@\-\t\r]/, "'String(cell).replaceAll").replaceAll('"', '""')}"`).join(',')).join('\r\n');
     const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -423,9 +546,6 @@ export class StatisticsPage {
     return `${Math.max(3, Math.round((value / Math.max(1, max)) * 100))}%`;
   }
 
-  maxReserveSpecies(): number {
-    return Math.max(1, ...(this.dashboard()?.reserveBreakdown.map((item) => item.speciesCount) ?? [1]));
-  }
 
   taxonomyHeatColor(speciesCount: number): string {
     const ratio = speciesCount / this.maxTaxonomySpecies();
@@ -666,9 +786,9 @@ export class StatisticsPage {
   }
 
   private buildRegionDonut(rows: StatsRegionMetric[]): DonutMetric[] {
-    const total = Math.max(1, rows.reduce((sum, region) => sum + region.occurrenceCount, 0));
+    const total = Math.max(1, this.dashboard()?.summary.totalOccurrences ?? 0);
 
-    const visibleItems = rows.slice(0, 8).map((region, index) => ({
+    const visibleItems = rows.filter(row => row.region !== 'Chưa rõ tỉnh').slice(0, 8).map((region, index) => ({
       key: region.region,
       label: region.region,
       value: region.occurrenceCount,
@@ -676,7 +796,7 @@ export class StatisticsPage {
       color: this.metricColor(index),
     }));
 
-    return this.withRemainderMetric(visibleItems, total, 'Vùng còn lại');
+    return this.withRemainderMetric(visibleItems, total, 'Ghi nhận còn lại');
   }
 
   private withRemainderMetric(items: DonutMetric[], total: number, label: string): DonutMetric[] {

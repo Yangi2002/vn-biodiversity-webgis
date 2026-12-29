@@ -223,6 +223,10 @@ export class AuthService {
       throw new BadRequestException('Danh sách quyền không hợp lệ.');
     }
 
+    if (roleCode === 'anonymous' || (roleCode === 'registered-user' &&
+      permissions.some(permission => !['species.view.full', 'species.view.published'].includes(permission)))) {
+      throw new BadRequestException('Vai trò này chỉ được xem dữ liệu loài đã công bố.');
+    }
     await this.authRepository.replaceRolePermissions(roleCode, permissions);
     return this.authRepository.rolePermissionMatrix();
   }
@@ -300,9 +304,12 @@ export class AuthService {
   }
 
   private effectivePermissions(roles: readonly string[], permissions: readonly string[]) {
-    return normalizeRoles(roles).includes('administrator')
-      ? [...GOVERNANCE_PERMISSIONS]
-      : normalizePermissions(permissions);
+    const effectiveRoles = normalizeRoles(roles);
+    if (effectiveRoles.includes('administrator')) return [...GOVERNANCE_PERMISSIONS];
+    const granted = normalizePermissions(permissions);
+    if (effectiveRoles.includes('editor-staff')) return granted;
+    return granted.filter(permission => permission === 'species.view.published' ||
+      (effectiveRoles.includes('registered-user') && permission === 'species.view.full'));
   }
 
   private validateProfile(input: RegisterDto | UpdateProfileDto): ValidatedProfile {

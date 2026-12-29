@@ -20,7 +20,7 @@ export class RoleManagementPage {
   readonly roles = signal<RoleDefinition[]>([]);
   readonly permissions = signal<PermissionDefinition[]>([]);
   readonly permissionDrafts = signal<Record<string, GovernancePermission[]>>({});
-  readonly editableRoles = computed(() => this.roles().filter((role) => role.code !== 'administrator'));
+  readonly editableRoles = computed(() => this.roles().filter((role) => role.code !== 'administrator' && role.code !== 'anonymous'));
   readonly isLoading = signal(true);
   readonly pendingRole = signal('');
   readonly errorMessage = signal('');

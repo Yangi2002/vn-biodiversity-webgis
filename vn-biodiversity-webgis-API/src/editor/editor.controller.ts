@@ -1,3 +1,5 @@
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import { Body, Controller, Get, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { Permissions } from '../auth/decorators/permissions.decorator';
@@ -19,7 +21,8 @@ interface AuthenticatedRequest extends Request {
 }
 
 @Controller('editor')
-@UseGuards(JwtAuthGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
+@Roles('editor-staff', 'administrator')
 export class EditorController {
   constructor(private readonly service: EditorService) {}
 

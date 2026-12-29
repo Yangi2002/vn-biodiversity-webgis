@@ -9,14 +9,16 @@ import {
   PLATFORM_ID,
   SimpleChanges,
   ViewChild,
+  computed,
   inject,
   input,
+  output,
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type * as Leaflet from 'leaflet';
 
-import type { SpeciesOccurrenceMap, SpeciesOccurrencePoint } from '../../../../data-access/models/occurrence.model';
+import type { AssistantMapChoice, EnvironmentalMap, EnvironmentalRegionMeasurement, SpeciesOccurrenceMap, SpeciesOccurrencePoint } from '../../../../data-access/models/occurrence.model';
 import { OccurrenceService } from '../../../../data-access/services/occurrence.service';
 
 const VIETNAM_CENTER: Leaflet.LatLngExpression = [16.1, 106.6];
@@ -31,6 +33,9 @@ const MAP_INTERACTION_BOUNDS: Leaflet.LatLngBoundsExpression = [
 ];
 const PIN_MARKER_HTML = '<span class="pin-marker-core"></span>';
 const DEFAULT_POINT_LIMIT = 700;
+const NDVI_COLORS = ['#8c4e2b', '#d8a455', '#e5ecad', '#82ae54', '#236442'];
+const TEMPERATURE_COLORS = ['#2166ac', '#91bfdb', '#fff1ba', '#ed8456', '#a51d32'];
+const HUMIDITY_COLORS = ['#f4dec1', '#b8ded7', '#77bfcb', '#438cb4', '#215078'];
 
 interface OccurrenceCluster {
   latitude: number;
@@ -51,6 +56,85 @@ export class SpeciesOccurrenceMapComponent implements AfterViewInit, OnChanges, 
   readonly speciesName = input('');
   readonly scientificName = input<string | null>(null);
   readonly isEndangeredSpecies = input(false);
+  readonly assistantMode = input(false);
+  readonly environmentalMap = input<EnvironmentalMap | null>(null);
+  readonly assistantSelection = output<AssistantMapChoice | null>();
+  private readonly environmentalSelection = signal('');
+  protected readonly environmentalLayers = computed(() => {
+    const layers = new Map<string, { key: string; title: string; features: EnvironmentalMap['features'] }>();
+    for (const feature of this.environmentalMap()?.features ?? []) {
+      const metric = feature.properties;
+      const key = JSON.stringify([metric.variable, metric.period_start, metric.period_end, metric.source_name, metric.unit]);
+      if (!layers.has(key)) {
+        layers.set(key, { key, title: `${metric.label} · ${metric.period_start} đến trước ${metric.period_end} · ${metric.source_name}`,
+          features: [] });
+      }
+      layers.get(key)!.features.push(feature);
+    }
+    return [...layers.values()];
+  });
+  protected readonly activeEnvironmentalLayer = computed(() => {
+    const layers = this.environmentalLayers();
+    const layer = layers.find((entry) => entry.key === this.environmentalSelection()) ?? layers[0];
+    if (!layer) return null;
+    const { variable, unit } = layer.features[0].properties;
+    const values = layer.features.map((feature) => feature.properties.value);
+    return { ...layer, unit, min: Math.min(...values), max: Math.max(...values),
+      colors: variable === 'ndvi' ? NDVI_COLORS : unit === '°C' ? TEMPERATURE_COLORS : HUMIDITY_COLORS };
+  });
+
+  protected selectEnvironmentalLayer(key: string): void {
+    this.environmentalSelection.set(key);
+    this.renderEnvironmentalLayer();
+  }
+
+  protected environmentalRelation(metric: EnvironmentalRegionMeasurement): string {
+    if (metric.match_type === 'nearby') return `Vùng đo lân cận · cách điểm ghi nhận khoảng ${metric.distance_m} m`;
+    if (metric.match_type === 'area_intersection') return 'Vùng đo giao với vùng khoanh';
+    if (metric.match_type === 'selected_region' || metric.match_type === 'place_region') return 'Vùng đo theo phạm vi đã chọn';
+    return metric.availability === 'available_point_sample' ? 'Số đo tại điểm lấy mẫu GEE' : 'Vùng đo chứa điểm ghi nhận';
+  }
+  protected readonly drawingArea = signal(false);
+  protected readonly selectionMessage = signal('');
+  private firstCorner?: Leaflet.LatLng;
+  private selectionRectangle?: Leaflet.Rectangle;
+
+  protected startArea(): void {
+    this.clearAssistantSelection();
+    this.drawingArea.set(true);
+    this.selectionMessage.set('Chọn hai góc đối diện trên bản đồ.');
+  }
+
+  protected clearAssistantSelection(): void {
+    this.selectionRectangle?.remove();
+    this.selectionRectangle = undefined;
+    this.firstCorner = undefined;
+    this.drawingArea.set(false);
+    this.selectionMessage.set('');
+    this.assistantSelection.emit(null);
+  }
+
+  private pickCorner(point: Leaflet.LatLng): void {
+    if (!this.firstCorner) {
+      this.firstCorner = point;
+      this.selectionMessage.set('Chọn góc đối diện.');
+      return;
+    }
+    if (!this.leaflet || !this.map) return;
+    const bounds = this.leaflet.latLngBounds(this.firstCorner, point);
+    const south = bounds.getSouth(), north = bounds.getNorth();
+    const west = bounds.getWest(), east = bounds.getEast();
+    this.firstCorner = undefined;
+    if (north - south < 0.00001 || east - west < 0.00001 || north - south > 5 || east - west > 5) {
+      this.selectionMessage.set('Chọn lại hai góc khác nhau, cách nhau tối đa 5 độ mỗi chiều.');
+      return;
+    }
+    this.selectionRectangle?.remove();
+    this.selectionRectangle = this.leaflet.rectangle(bounds, { color: '#167451', interactive: false }).addTo(this.map);
+    this.drawingArea.set(false);
+    this.selectionMessage.set('Đã khoanh vùng để hỏi.');
+    this.assistantSelection.emit({ selection: { kind: 'area', south, north, west, east }, label: 'Vùng khoanh trên bản đồ' });
+  }
 
   @ViewChild('mapContainer')
   private set mapContainerRef(value: ElementRef<HTMLElement> | undefined) {
@@ -82,6 +166,7 @@ export class SpeciesOccurrenceMapComponent implements AfterViewInit, OnChanges, 
   private leaflet?: typeof Leaflet;
   private map?: Leaflet.Map;
   private markerLayer?: Leaflet.LayerGroup;
+  private geeLayer?: Leaflet.GeoJSON<EnvironmentalRegionMeasurement>;
   private mapElement?: ElementRef<HTMLElement>;
   private mapInitialization?: Promise<void>;
   private lastRequestKey = '';
@@ -98,6 +183,7 @@ export class SpeciesOccurrenceMapComponent implements AfterViewInit, OnChanges, 
       this.lastRequestKey = '';
       this.loadSpeciesOccurrences({ fitBounds: true });
     }
+    if (changes['environmentalMap']) this.renderEnvironmentalLayer();
   }
 
   ngOnDestroy(): void {
@@ -235,6 +321,7 @@ export class SpeciesOccurrenceMapComponent implements AfterViewInit, OnChanges, 
 
   private loadSpeciesOccurrences(options: { fitBounds?: boolean; force?: boolean } = {}): void {
     if (!this.sourceTable() || !this.speciesId()) {
+      this.isLoading.set(false);
       return;
     }
 
@@ -347,9 +434,48 @@ export class SpeciesOccurrenceMapComponent implements AfterViewInit, OnChanges, 
 
     this.markerLayer = this.leaflet.layerGroup().addTo(this.map);
     this.map.setMaxBounds(MAP_INTERACTION_BOUNDS);
-    this.map.on('click', () => this.selectedPoint.set(null));
+    this.map.on('click', event => {
+      if (this.drawingArea()) this.pickCorner(event.latlng);
+      else this.selectedPoint.set(null);
+    });
     this.map.on('zoomend', () => this.renderPoints());
+    this.renderEnvironmentalLayer();
     window.setTimeout(() => this.map?.invalidateSize(), 120);
+  }
+
+  private renderEnvironmentalLayer(): void {
+    if (!this.map || !this.leaflet) return;
+    this.geeLayer?.remove();
+    this.geeLayer = undefined;
+    const layer = this.activeEnvironmentalLayer();
+    if (!layer) return;
+    const collection: EnvironmentalMap = { type: 'FeatureCollection', features: layer.features };
+    this.geeLayer = this.leaflet.geoJSON<EnvironmentalRegionMeasurement>(
+      collection,
+      {
+        style: (feature) => {
+          const metric = feature!.properties;
+          const position = layer.max === layer.min ? 0.5 : (metric.value - layer.min) / (layer.max - layer.min);
+          const color = layer.colors[Math.min(layer.colors.length - 1, Math.floor(position * layer.colors.length))];
+          return { color, weight: 2, fillColor: color, fillOpacity: 0.5,
+            dashArray: metric.match_type === 'nearby' ? '6 4' : undefined };
+        },
+        onEachFeature: (feature, shape) => {
+          const metric = feature.properties;
+          const popup = document.createElement('div');
+          for (const line of [metric.region_label, `${metric.label}: ${metric.value} ${metric.unit}`.trim(),
+            `${metric.period_start} đến trước ${metric.period_end} · ${metric.source_name}`,
+            this.environmentalRelation(metric), ...(metric.display_generalized ? ['Ô hiển thị đã làm tròn'] : [])]) {
+            const row = document.createElement('div');
+            row.textContent = line;
+            popup.append(row);
+          }
+          shape.bindPopup(popup);
+        },
+      },
+    ).addTo(this.map);
+    const bounds = this.geeLayer.getBounds();
+    if (bounds.isValid()) this.map.fitBounds(bounds.pad(0.18), { maxZoom: 13 });
   }
 
   private renderPoints(options: { fitBounds?: boolean } = {}): void {
@@ -361,7 +487,7 @@ export class SpeciesOccurrenceMapComponent implements AfterViewInit, OnChanges, 
     const points = this.occurrenceMap()?.points ?? [];
 
     if (!points.length) {
-      this.focusVietnam();
+      if (!this.geeLayer) this.focusVietnam();
       return;
     }
 
@@ -376,7 +502,7 @@ export class SpeciesOccurrenceMapComponent implements AfterViewInit, OnChanges, 
       }
     }
 
-    if (options.fitBounds) {
+    if (options.fitBounds && !this.geeLayer) {
       this.focusOccurrenceBounds(bounds);
     }
   }
@@ -391,8 +517,22 @@ export class SpeciesOccurrenceMapComponent implements AfterViewInit, OnChanges, 
     });
     marker.on('click', (event) => {
       this.leaflet!.DomEvent.stopPropagation(event);
+      if (this.drawingArea()) {
+        marker.closePopup();
+        this.pickCorner(event.latlng);
+        return;
+      }
       this.selectedPoint.set(point);
       this.isInsightPanelExpanded.set(true);
+      if (this.assistantMode()) {
+        this.selectionRectangle?.remove();
+        this.selectionRectangle = undefined;
+        this.selectionMessage.set('Đã chọn điểm ghi nhận để hỏi.');
+        this.assistantSelection.emit({
+          selection: { kind: 'point', occurrence_key: point.occurrenceKey },
+          label: ['Điểm ghi nhận', point.region, point.observedDate?.slice(0, 10)].filter(Boolean).join(' · '),
+        });
+      }
     });
     marker.addTo(this.markerLayer!);
   }
@@ -535,6 +675,7 @@ export class SpeciesOccurrenceMapComponent implements AfterViewInit, OnChanges, 
     this.clearLeafletContainerId(this.mapElement?.nativeElement);
     this.map = undefined;
     this.markerLayer = undefined;
+    this.geeLayer = undefined;
     this.mapInitialization = undefined;
   }
 

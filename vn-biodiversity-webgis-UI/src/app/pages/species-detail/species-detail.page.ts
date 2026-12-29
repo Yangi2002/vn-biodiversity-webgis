@@ -1,7 +1,8 @@
-﻿import { isPlatformBrowser } from '@angular/common';
+import { AdminAuthService } from '../../data-access/services/auth/admin-auth.service';
+import { isPlatformBrowser } from '@angular/common';
 import { Component, DestroyRef, PLATFORM_ID, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import type {
   SpeciesDetailField,
@@ -27,6 +28,7 @@ interface SpeciesDetailNavigationState {
 @Component({
   selector: 'app-species-detail-page',
   imports: [
+    RouterLink,
     CredentialsFooterComponent,
     SpeciesImageCarouselComponent,
     KeywordReferencePanelComponent,
@@ -46,6 +48,7 @@ export class SpeciesDetailPage {
   protected readonly selectedKeywordId = signal<string | null>(null);
   protected readonly isKeywordPanelOpen = signal(false);
 
+  protected readonly auth = inject(AdminAuthService);
   private readonly speciesService = inject(SpeciesService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);

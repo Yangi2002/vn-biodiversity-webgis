@@ -9,6 +9,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+!.env.*.example
 *token*.secret
 credentials.json
 kaggle.json
@@ -18,19 +19,35 @@ venv/
 *.tmp
 *.log
 
-# API caches, large embeddings and disposable bundles.
-artifacts/dataset-build-cache/
-artifacts/kaggle/
-artifacts/smoke-datasets/
-artifacts/**/*.npy
-artifacts/**/*.npz
+# Generated runs, API caches, evidence and model releases stay local.
+# Keep the empty directory markers; commit code/configuration instead of outputs.
+/artifacts/*
+!/artifacts/.gitkeep
+/datasets/*
+!/datasets/.gitkeep
+/configs/ai03-baseline-*/
 
-# Pending source rights review: includes evidence in evaluation outputs.
-datasets/**/*.jsonl
-artifacts/**/*.jsonl
-# Reports may include original source text or request details.
-datasets/**/quality-report.json
-datasets/**/build-report.json
+# Model weights, arrays and distribution archives, regardless of destination.
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.npy
+*.npz
+*.zip
+*.sqlite3
+*.sqlite3-*
+
+# Machine-specific reviews are retained locally, outside the source tree in Git.
+/docs/*-REVIEW-20??-??-??.md
+/docs/PROJECT-REVIEW-20??-??-??.md
+/build/
+/dist/
+*.egg-info/
+.coverage
+htmlcov/
+coverage.xml
 
 # Notebook checkpoints are generated locally.
 .ipynb_checkpoints/

@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpParams } from '@angular/common/http';
-import { finalize, map, Observable, of, shareReplay, take, tap } from 'rxjs';
+import { finalize, map, Observable, of, shareReplay, take } from 'rxjs';
 
 import { API_ENDPOINTS } from '../../core/api/api-endpoints';
 import { HttpApiService } from '../../core/api/http-api.service';
@@ -23,26 +23,13 @@ export interface SpeciesSearchParams {
   providedIn: 'root',
 })
 export class SpeciesService {
-  private static readonly SEARCH_CACHE_TTL_MS = 60_000;
 
   private readonly api = inject(HttpApiService);
-  private readonly searchCache = new Map<string, { expiresAt: number; response: SpeciesSearchResponse }>();
   private readonly pendingSearches = new Map<string, Observable<SpeciesSearchResponse>>();
 
   search(params: SpeciesSearchParams = {}) {
     const normalizedParams = this.normalizeSearchParams(params);
     const cacheKey = this.searchCacheKey(normalizedParams);
-    const cached = this.searchCache.get(cacheKey);
-    const now = Date.now();
-
-    if (cached && cached.expiresAt > now) {
-      return of(cached.response);
-    }
-
-    if (cached) {
-      this.searchCache.delete(cacheKey);
-    }
-
     const pending = this.pendingSearches.get(cacheKey);
 
     if (pending) {
@@ -73,13 +60,6 @@ export class SpeciesService {
       .get<SpeciesSearchResponse>(API_ENDPOINTS.speciesSearch, httpParams)
       .pipe(
         map((response) => ({ ...response, items: response.items.map((item) => this.withAbsoluteImageUrl(item)) })),
-        tap((response) => {
-          this.searchCache.set(cacheKey, {
-            expiresAt: Date.now() + SpeciesService.SEARCH_CACHE_TTL_MS,
-            response,
-          });
-          this.pruneSearchCache();
-        }),
         finalize(() => this.pendingSearches.delete(cacheKey)),
         shareReplay({ bufferSize: 1, refCount: false }),
       );
@@ -177,17 +157,4 @@ export class SpeciesService {
     ]);
   }
 
-  private pruneSearchCache(): void {
-    if (this.searchCache.size <= 80) {
-      return;
-    }
-
-    const now = Date.now();
-
-    for (const [key, cached] of this.searchCache) {
-      if (cached.expiresAt <= now || this.searchCache.size > 60) {
-        this.searchCache.delete(key);
-      }
-    }
-  }
 }

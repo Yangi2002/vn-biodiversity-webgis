@@ -4,78 +4,23 @@ import { API_ENDPOINTS } from '../../core/api/api-endpoints';
 import { HttpApiService } from '../../core/api/http-api.service';
 import type { StatsDashboardQueryDto } from '../dto/stats-query.dto';
 import type { StatsDashboard, StatsSummary } from '../models/stats.model';
-import { catchError, Observable, shareReplay, throwError } from 'rxjs';
+
 
 @Injectable({
   providedIn: 'root',
 })
 export class StatsService {
   private readonly api = inject(HttpApiService);
-  private readonly dashboardCache = new Map<string, Observable<StatsDashboard>>();
-  private readonly summaryCache = new Map<string, Observable<StatsSummary>>();
-
   getSummary(query: StatsDashboardQueryDto = {}) {
-    const params = this.buildParams(query);
-    const cacheKey = params.toString() || 'overview';
-    const cached = this.summaryCache.get(cacheKey);
-
-    if (cached) {
-      return cached;
-    }
-
-    const request = this.api
-      .get<StatsSummary>(API_ENDPOINTS.statsSummary, params)
-      .pipe(
-        catchError((error) => {
-          this.summaryCache.delete(cacheKey);
-          return throwError(() => error);
-        }),
-        shareReplay({ bufferSize: 1, refCount: false }),
-      );
-
-    this.summaryCache.set(cacheKey, request);
-
-    if (this.summaryCache.size > 12) {
-      const oldestKey = this.summaryCache.keys().next().value;
-
-      if (oldestKey) {
-        this.summaryCache.delete(oldestKey);
-      }
-    }
-
-    return request;
+    return this.api.get<StatsSummary>(API_ENDPOINTS.statsSummary, this.buildParams(query));
   }
 
   getDashboard(query: StatsDashboardQueryDto = {}) {
-    const params = this.buildParams(query);
-    const cacheKey = params.toString() || 'overview';
-    const cached = this.dashboardCache.get(cacheKey);
+    return this.api.get<StatsDashboard>(API_ENDPOINTS.statsDashboard, this.buildParams(query));
+  }
 
-    if (cached) {
-      return cached;
-    }
-
-    const request = this.api
-      .get<StatsDashboard>(API_ENDPOINTS.statsDashboard, params)
-      .pipe(
-        catchError((error) => {
-          this.dashboardCache.delete(cacheKey);
-          return throwError(() => error);
-        }),
-        shareReplay({ bufferSize: 1, refCount: false }),
-      );
-
-    this.dashboardCache.set(cacheKey, request);
-
-    if (this.dashboardCache.size > 24) {
-      const oldestKey = this.dashboardCache.keys().next().value;
-
-      if (oldestKey) {
-        this.dashboardCache.delete(oldestKey);
-      }
-    }
-
-    return request;
+  getRegionOptions() {
+    return this.api.get<string[]>('/stats/region-options');
   }
 
   getReserveOptions() {
@@ -117,6 +62,13 @@ export class StatsService {
       params = params.set('reserveId', query.reserveId.trim());
     }
 
+    for (const key of ['className', 'order', 'family', 'genus', 'qualityGrade', 'rank', 'page'] as const) {
+      const value = query[key]?.trim();
+      if (value) params = params.set(key, value);
+    }
+    for (const key of ['regions', 'speciesKeys'] as const) {
+      for (const value of query[key] ?? []) params = params.append(key, value);
+    }
     return params;
   }
 }

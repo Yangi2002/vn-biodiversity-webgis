@@ -1,5 +1,20 @@
+export interface Estimate {
+  count: number;
+  total: number;
+  percent: number | null;
+  lower: number | null;
+  upper: number | null;
+}
+
+export interface StatsComparison {
+  regions: { region: string; speciesCount: number; estimate: Estimate; difference: number | null }[];
+  species: { key: string; name: string; cells: Estimate[] }[];
+}
+
 export interface StatsDashboard {
   summary: StatsSummary;
+  comparison: StatsComparison | null;
+  hasNext: boolean;
   speciesGroups: StatsGroupMetric[];
   occurrencesByYear: StatsYearMetric[];
   occurrencesByRegion: StatsRegionMetric[];

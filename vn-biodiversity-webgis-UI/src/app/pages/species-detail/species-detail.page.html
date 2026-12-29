@@ -18,6 +18,11 @@
       <div class="hero-copy">
         <button type="button" class="back-link" (click)="goBackToList()">&lt; Quay lại danh mục</button>
         <p class="eyebrow">Chi tiết loài</p>
+        @if (!auth.isAuthenticated()) {
+          <a class="back-link" routerLink="/login" [queryParams]="{ returnUrl: '/species/' + species.sourceTable + '/' + species.speciesId }">
+            Đăng nhập để xem hồ sơ đầy đủ
+          </a>
+        }
         <h1>{{ displayName(species) }}</h1>
         @if (species.scientificName) {
           <p class="scientific-name">{{ species.scientificName }}</p>

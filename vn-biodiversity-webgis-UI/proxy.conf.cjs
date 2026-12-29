@@ -11,8 +11,6 @@ module.exports = {
     changeOrigin: true,
     timeout: 660000,
     proxyTimeout: 660000,
-    timeout: 660000,
-    proxyTimeout: 660000,
     pathRewrite: { '^/api': '' },
   },
 };

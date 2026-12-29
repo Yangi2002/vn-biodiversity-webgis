@@ -1,4 +1,5 @@
-﻿import { Injectable } from '@nestjs/common';
+import { VIETNAM_OCCURRENCE, VIETNAM_REGION } from './vietnam-scope';
+import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { OccurrenceOverviewFilters } from './occurrence.service';
 import type {
@@ -127,6 +128,23 @@ interface SpeciesOccurrenceFilters {
 export class OccurrenceRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  async isSensitive(sourceTable: string, speciesId: string) {
+    const [result] = await this.prisma.$queryRaw<{ sensitive: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM species_vnredlist_matches m
+        JOIN vnredlist_profiles profile ON profile.profile_id = m.profile_id
+        WHERE m.source_table = ${sourceTable} AND m.species_id = ${speciesId}
+          AND upper(trim(profile.redlist_category)) = 'EN'
+        UNION ALL
+        SELECT 1 FROM species_conservation_terms link
+        JOIN conservation_terms term ON term.term_id = link.term_id
+        WHERE link.source_table = ${sourceTable} AND link.species_id = ${speciesId}
+          AND term.term_type = 'redlist_category' AND upper(trim(term.category_code)) = 'EN'
+      ) AS sensitive
+    `;
+    return result.sensitive;
+  }
+
   async getMapOverview(gridSize: number, filters: OccurrenceOverviewFilters): Promise<OccurrenceMapOverview> {
     const queryFilters = this.buildQueryFilters(filters);
     const matchedSpeciesCte = this.buildMatchedSpeciesCte(queryFilters.sourceTableWhereClause);
@@ -146,6 +164,7 @@ export class OccurrenceRepository {
           AND o.latitude IS NOT NULL
           AND o.longitude IS NOT NULL
           AND coalesce(o.has_geospatial_issue, false) = false
+          AND ${VIETNAM_OCCURRENCE}
           ${queryFilters.yearWhereClause(5, 6)}
       ),
       ${matchedSpeciesCte},
@@ -157,7 +176,7 @@ export class OccurrenceRepository {
           matched_species.species_id,
           matched_species.source_group
         FROM valid_occurrences
-        LEFT JOIN matched_species
+        JOIN matched_species
           ON matched_species.gbif_occurrence_key = valid_occurrences.gbif_occurrence_key
         ${queryFilters.sourceGroupWhereClause}
       ),
@@ -201,6 +220,7 @@ export class OccurrenceRepository {
           AND o.latitude IS NOT NULL
           AND o.longitude IS NOT NULL
           AND coalesce(o.has_geospatial_issue, false) = false
+          AND ${VIETNAM_OCCURRENCE}
           ${queryFilters.yearWhereClause(6, 7)}
       ),
       ${matchedSpeciesCte},
@@ -213,7 +233,7 @@ export class OccurrenceRepository {
           matched_species.species_id,
           matched_species.source_group
         FROM valid_occurrences
-        LEFT JOIN matched_species
+        JOIN matched_species
           ON matched_species.gbif_occurrence_key = valid_occurrences.gbif_occurrence_key
         ${queryFilters.sourceGroupWhereClause}
       )
@@ -399,6 +419,7 @@ export class OccurrenceRepository {
           AND o.latitude IS NOT NULL
           AND o.longitude IS NOT NULL
           AND coalesce(o.has_geospatial_issue, false) = false
+          AND ${VIETNAM_OCCURRENCE}
           ${queryFilters.yearWhereClause(5, 6)}
       ),
       ${matchedSpeciesCte},
@@ -434,7 +455,7 @@ export class OccurrenceRepository {
         species_union.class_name,
         species_counts.occurrence_count
       FROM species_counts
-      LEFT JOIN species_union
+      JOIN species_union
         ON species_union.source_table = species_counts.source_table
        AND species_union.species_id = species_counts.species_id
       ORDER BY species_counts.occurrence_count DESC, species_union.vietnamese_name NULLS LAST
@@ -456,6 +477,7 @@ export class OccurrenceRepository {
           AND o.latitude IS NOT NULL
           AND o.longitude IS NOT NULL
           AND coalesce(o.has_geospatial_issue, false) = false
+          AND ${VIETNAM_OCCURRENCE}
           ${queryFilters.yearWhereClause(5, 6)}
       ),
       ${matchedSpeciesCte},
@@ -536,8 +558,11 @@ export class OccurrenceRepository {
     const includeOptionalFilters = options.includeOptionalFilters ?? true;
 
     return `
+      ${this.buildSpeciesUnionCte()},
       species_aliases AS (
         SELECT $1::text AS source_table, $2::text AS species_id
+        WHERE EXISTS (SELECT 1 FROM species_union published
+          WHERE published.source_table = $1 AND published.species_id = $2)
         UNION
         SELECT duplicate_species.source_table, duplicate_species.species_id
         FROM fungi_db_vn fungi_species
@@ -591,15 +616,8 @@ export class OccurrenceRepository {
           END AS observed_year,
           o.location,
           nullif(o.source_payload ->> 'locality', '') AS locality,
-          nullif(o.source_payload ->> 'gbifRegion', '') AS region,
-          nullif(
-            coalesce(
-              nullif(o.source_payload -> 'gadm' -> 'level1' ->> 'name', ''),
-              nullif(o.source_payload ->> 'gbifRegion', ''),
-              nullif(o.location, '')
-            ),
-            ''
-          ) AS display_region,
+          ${VIETNAM_REGION} AS region,
+          ${VIETNAM_REGION} AS display_region,
           nullif(
             concat_ws(
               ', ',
@@ -637,6 +655,7 @@ export class OccurrenceRepository {
           AND o.latitude IS NOT NULL
           AND o.longitude IS NOT NULL
           AND coalesce(o.has_geospatial_issue, false) = false
+          AND ${VIETNAM_OCCURRENCE}
           AND (
             o.observed_date IS NULL
             OR o.observed_date !~ '^\\d{4}'
@@ -647,11 +666,7 @@ export class OccurrenceRepository {
               ? `
           AND (
             $9::text IS NULL
-            OR coalesce(
-              nullif(o.source_payload -> 'gadm' -> 'level1' ->> 'name', ''),
-              nullif(o.source_payload ->> 'gbifRegion', ''),
-              nullif(o.location, '')
-            ) = $9
+            OR ${VIETNAM_REGION} = $9
           )
           AND ($10::text IS NULL OR o.basis_of_record = $10 OR o.quality_grade = $10)
           AND (
@@ -896,4 +911,3 @@ export class OccurrenceRepository {
     return Number(value ?? 0);
   }
 }
-

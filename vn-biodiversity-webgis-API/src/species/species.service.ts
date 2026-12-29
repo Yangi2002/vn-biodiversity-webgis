@@ -1,3 +1,4 @@
+import { catalogRevision } from '../common/utils/catalog-revision';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { SpeciesSearchQueryDto } from './dto/species-search-query.dto';
 import { SpeciesRepository } from './species.repository';
@@ -33,14 +34,14 @@ export class SpeciesService {
     const limit = Math.min(this.parsePositiveNumber(queryDto.limit, DEFAULT_LIMIT), MAX_LIMIT);
     const offset = (page - 1) * limit;
     const filters = this.parseFilters(queryDto);
-    const cacheKey = stableCacheKey('species:search', { filters, limit, page, query });
+    const cacheKey = stableCacheKey('species:search', { catalogRevision, filters, limit, page, query });
     const cachedResponse = this.searchCache.get(cacheKey);
 
     if (cachedResponse) {
       return cachedResponse;
     }
 
-    const metaCacheKey = stableCacheKey('species:search-meta', { filters, query });
+    const metaCacheKey = stableCacheKey('species:search-meta', { catalogRevision, filters, query });
     const [rawItems, meta] = await Promise.all([
       this.speciesRepository.search(query, filters, limit, offset),
       this.searchMetaCache.getOrSet(metaCacheKey, async () => {
@@ -137,7 +138,7 @@ export class SpeciesService {
   async getKeywordImageByOrder(keywordId: string, imageOrderValue: string): Promise<SpeciesImageResult> {
     const imageOrder = this.parsePositiveNumber(imageOrderValue, 0);
 
-    if (!keywordId || imageOrder < 1) {
+    if (!/^\d{1,18}$/.test(keywordId) || imageOrder < 1) {
       throw new BadRequestException('Invalid keyword image request.');
     }
 
@@ -150,7 +151,7 @@ export class SpeciesService {
     return image;
   }
 
-  async getDetail(sourceTable: string, speciesId: string): Promise<SpeciesDetailResult> {
+  async getDetail(sourceTable: string, speciesId: string, fullView = false): Promise<SpeciesDetailResult> {
     if (!isSpeciesSourceTable(sourceTable)) {
       throw new BadRequestException('Invalid species source table.');
     }
@@ -161,7 +162,25 @@ export class SpeciesService {
       throw new NotFoundException('Species detail was not found.');
     }
 
-    return detail;
+    if (fullView) return detail;
+
+    const publicFields = new Set([
+      'species_id', 'ten_latin', 'ten_viet_nam', 'ho', 'bo', 'lop_nhom', 'gioi', 'nganh', 'lop',
+      'dac_diem_nhan_dang', 'dac_diem_bo_sung', 'kich_thuoc', 'mau_mo_ta', 'sinh_hoc_sinh_thai',
+      'sinh_thai', 'moi_truong_song', 'phan_hang', 'tinh_trang', 'bien_phap_bao_ve', 'mo_ta', 'mo_ta_loai',
+      'ten_tieng_anh', 'dong_danh', 'ten_khac', 'list_ten_viet_nam', 'list_ten_latin',
+    ]);
+    return {
+      ...detail,
+      fields: detail.fields.filter(field => publicFields.has(field.key)),
+      images: detail.images.map(image => ({ ...image, showpicMetadata: null })),
+      keywords: [],
+      conservation: {
+        ...detail.conservation,
+        vnRedListProfile: null,
+        terms: detail.conservation.terms.map(term => ({ ...term, context: null, matchedText: null })),
+      },
+    };
   }
 
   private parsePositiveNumber(value: string | undefined, fallback: number): number {

@@ -9,13 +9,11 @@ import { TaxonomyPage } from './pages/taxonomy/taxonomy.page';
 import { EndangeredSpeciesPage } from './pages/endangered-species/endangered-species.page';
 import { adminAuthGuard } from './core/auth/admin-auth.guard';
 import { adminPermissionGuard } from './core/auth/admin-permission.guard';
-import { adminRoutes } from './pages/admin/admin.routes';
 import { LoginPage } from './pages/login/login.page';
 import { NatureReservesPage } from './pages/nature-reserves/nature-reserves.page';
 import { NatureReserveDetailPage } from './pages/nature-reserve-detail/nature-reserve-detail.page';
 import { RegisterPage } from './pages/register/register.page';
 import { AccountPage } from './pages/account/account.page';
-import { editorRoutes } from './pages/editor/editor.routes';
 import { AssistantBotPage } from './pages/assistantbot/assistantbot.page';
 
 export const routes: Routes = [
@@ -111,7 +109,7 @@ export const routes: Routes = [
     data: {
       roles: ['administrator'],
     },
-    children: adminRoutes,
+    loadChildren: () => import('./pages/admin/admin.routes').then(m => m.adminRoutes),
     title: 'Admin',
   },
   {
@@ -121,7 +119,7 @@ export const routes: Routes = [
       roles: ['editor-staff'],
       permissions: ['species.view.full'],
     },
-    children: editorRoutes,
+    loadChildren: () => import('./pages/editor/editor.routes').then(m => m.editorRoutes),
     title: 'Biên tập dữ liệu',
   },
 ];

@@ -1,3 +1,34 @@
+import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson';
+
+export interface EnvironmentalRegionMeasurement {
+  region_key: string;
+  region_label: string;
+  variable: string;
+  label: string;
+  value: number;
+  unit: string;
+  period_start: string;
+  period_end: string;
+  source_name: string;
+  source_url: string | null;
+  availability: string;
+  match_type?: 'covered' | 'nearby' | 'area_intersection' | 'place_region' | 'selected_region';
+  distance_m?: number;
+  display_generalized: boolean;
+}
+
+export type EnvironmentalMap = FeatureCollection<Polygon | MultiPolygon, EnvironmentalRegionMeasurement>;
+
+export type AssistantMapSelection = (
+  | { kind: 'point'; occurrence_key: string }
+  | { kind: 'area'; south: number; north: number; west: number; east: number }
+) & { period?: { start: string; end: string } };
+
+export interface AssistantMapChoice {
+  selection: AssistantMapSelection;
+  label: string;
+}
+
 export interface OccurrenceMapBounds {
   minLatitude: number;
   maxLatitude: number;

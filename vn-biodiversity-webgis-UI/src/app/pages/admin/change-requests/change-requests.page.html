@@ -1,11 +1,74 @@
 <main class="admin-shell">
   <app-management-sidebar workspace="admin" activeTab="change-requests" />
-
   <section class="admin-content">
-    <section class="admin-placeholder">
-      <p>Change requests</p>
-      <h1>Yêu cầu kiểm duyệt dữ liệu</h1>
-      <span>Danh sách đề xuất thêm, sửa, xóa dữ liệu sẽ được nối vào workflow kiểm duyệt ở bước sau.</span>
-    </section>
+    <h1>Duyệt và công bố hồ sơ loài</h1>
+    <div class="toolbar">
+      <label>Trạng thái
+        <select [(ngModel)]="status" (change)="load()" [disabled]="busy()">
+          <option value="pending">Chờ duyệt</option>
+          <option value="approved">Đã công bố</option>
+          <option value="rejected">Đã từ chối</option>
+        </select>
+      </label>
+      <label>Nhóm
+        <select [(ngModel)]="sourceTable" (change)="load()" [disabled]="busy()">
+          <option value="">Tất cả nhóm</option>
+          @for (source of sources | keyvalue; track source.key) {
+            <option [value]="source.key">{{ source.value }}</option>
+          }
+        </select>
+      </label>
+      <button [disabled]="busy()" (click)="load(page)">Tải lại</button>
+    </div>
+    @if (message()) { <p role="status">{{ message() }}</p> }
+    @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+    @if (busy()) { <p>Đang xử lý...</p> }
+    @if (!busy() && !error() && !items().length) { <p>Không có yêu cầu phù hợp.</p> }
+    @if (status === 'pending' && items().length) {
+      <section class="toolbar review">
+        <label><input type="checkbox" [disabled]="busy()" [checked]="selected().length === items().length"
+          (change)="selected.set($any($event.target).checked ? allIds() : [])" /> Chọn cả trang</label>
+        <label>Ghi chú cho {{ selected().length }} yêu cầu
+          <textarea [(ngModel)]="note" maxlength="2000" placeholder="Bắt buộc khi từ chối"></textarea>
+        </label>
+        <button [disabled]="busy() || !selected().length" (click)="review('approved')">Duyệt và công bố</button>
+        <button class="reject" [disabled]="busy() || !selected().length || !note.trim()" (click)="review('rejected')">Từ chối</button>
+      </section>
+    }
+    @for (item of items(); track item.request_id) {
+      <article>
+        <div class="toolbar">
+          @if (status === 'pending') {
+            <input type="checkbox" [attr.aria-label]="'Chọn ' + item.species_id" [disabled]="busy()"
+              [checked]="selected().includes(item.request_id)" (change)="toggle(item.request_id, $any($event.target).checked)" />
+          }
+          <strong>{{ item.payload.scientificName }} · {{ item.payload.vietnameseName || item.species_id }}</strong>
+          <span>{{ sources[item.source_table] }} · {{ item.species_id }}</span>
+          <span>{{ item.action_type === 'update' ? 'Sửa' : item.action_type === 'create' ? 'Thêm' : 'Nhập tệp' }}</span>
+        </div>
+        <p>{{ item.submitter }} · {{ item.submitted_at | date:'dd/MM/yyyy HH:mm' }}</p>
+        @if (item.reviewed_at) {
+          <p>{{ item.reviewer }} · {{ item.reviewed_at | date:'dd/MM/yyyy HH:mm' }} · {{ item.review_note || 'Không có ghi chú' }}</p>
+        }
+        <details>
+          <summary>Xem đề xuất</summary>
+          @if (item.action_type === 'update' || item.status === 'approved') {
+            <a [routerLink]="['/species', item.source_table, item.species_id]" target="_blank" rel="noopener">Mở hồ sơ đã công bố</a>
+          }
+          <dl>
+            @for (field of item.payload | keyvalue; track field.key) {
+              @if (labels[field.key]) {
+                <dt>{{ labels[field.key] }}</dt><dd>{{ field.value || 'Để trống' }}</dd>
+              }
+            }
+          </dl>
+        </details>
+      </article>
+    }
+    <nav class="toolbar">
+      <button [disabled]="busy() || page === 1" (click)="load(page - 1)">Trang trước</button>
+      <span>Trang {{ page }}</span>
+      <button [disabled]="busy() || !hasNext" (click)="load(page + 1)">Trang sau</button>
+    </nav>
   </section>
 </main>

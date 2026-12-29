@@ -6,30 +6,22 @@
     <div class="hero-grid">
       <div>
         <h1>Thống kê dữ liệu đa dạng sinh học</h1>
-        <p>
-          Tổng hợp số loài, occurrence, vùng ghi nhận, thời gian quan sát và chất lượng dữ liệu để hỗ trợ nghiên cứu,
-          giám sát và phân tích WebGIS.
-        </p>
+        <p>Ghi nhận loài tại Việt Nam theo tỉnh, thành, thời gian và khu bảo tồn.</p>
       </div>
 
       @if (dashboard(); as data) {
         <aside class="hero-card">
-          <span>Observed year</span>
+          <span>Năm ghi nhận</span>
           <strong>{{ observedRange(data) }}</strong>
-          <small>{{ data.summary.totalOccurrences | number }} occurrence trong hệ thống</small>
+          <small>{{ data.summary.totalOccurrences | number }} occurrence theo bộ lọc</small>
         </aside>
       }
     </div>
   </section>
 
   <section class="stats-filter" aria-label="Bộ lọc thống kê">
-    <div class="filter-copy">
-      <span>Bộ lọc dashboard</span>
-      <strong>Theo loài, khu vực, nhóm, năm và dữ liệu ảnh</strong>
-    </div>
-
     <form class="stats-filter-form" (submit)="$event.preventDefault(); loadDashboard()">
-      <label>
+      <label class="group-field">
         Nhóm sinh vật
         <select [ngModel]="sourceGroup()" name="sourceGroup" (ngModelChange)="updateSourceGroup($event)">
           <option value="all">Tất cả</option>
@@ -44,7 +36,7 @@
       <label>
         Năm từ
         <input
-          type="number"
+          type="number" min="1500" max="2100"
           inputmode="numeric"
           placeholder="VD: 2000"
           [ngModel]="yearFrom()"
@@ -56,7 +48,7 @@
       <label>
         Năm đến
         <input
-          type="number"
+          type="number" min="1500" max="2100"
           inputmode="numeric"
           placeholder="VD: 2026"
           [ngModel]="yearTo()"
@@ -65,28 +57,18 @@
         />
       </label>
 
-      <label>
+      <label class="source-field">
         Nguồn ghi nhận
         <select [ngModel]="basisOfRecord()" name="basisOfRecord" (ngModelChange)="updateBasisOfRecord($event)">
           <option value="all">Tất cả</option>
           @for (basis of basisOptions(); track basis) {
-            <option [value]="basis">{{ basis }}</option>
+            <option [value]="basis">{{ basisLabel(basis) }}</option>
           }
         </select>
       </label>
 
       <label>
-        Khu bảo tồn
-        <select [ngModel]="reserveId()" name="reserveId" (ngModelChange)="updateReserve($event)">
-          <option value="">Tất cả khu</option>
-          @for (reserve of reserveOptions(); track reserve.sourceId) {
-            <option [value]="reserve.sourceId">{{ reserve.name }}</option>
-          }
-        </select>
-      </label>
-
-      <label>
-        Ảnh occurrence
+        Ảnh ghi nhận
         <select [ngModel]="hasImage()" name="hasImage" (ngModelChange)="updateHasImage($event)">
           <option value="all">Tất cả</option>
           <option value="true">Có ảnh</option>
@@ -94,20 +76,72 @@
         </select>
       </label>
 
+      <label class="reserve-field">
+        Khu bảo tồn
+        <select [title]="reserveName()" [ngModel]="reserveId()" name="reserveId" (ngModelChange)="updateReserve($event)">
+          <option value="">Tất cả khu</option>
+          @for (reserve of reserveOptions(); track reserve.sourceId) {
+            <option [value]="reserve.sourceId">{{ reserve.name }}</option>
+          }
+        </select>
+      </label>
+
+      <label class="region-field">Tỉnh, thành ghi nhận
+        <select #regionSelect (change)="addRegion(regionSelect.value); regionSelect.value = ''" [disabled]="regions().length >= 20">
+          <option value="">Chọn tỉnh, thành</option>
+          @for (region of regionOptions(); track region) {
+            <option [value]="region" [disabled]="regions().includes(region)">{{ region }}</option>
+          }
+        </select>
+      </label>
       <label class="search-filter-field">
-        Tìm loài hoặc khu vực
+        Tìm kiếm nhanh
         <input
           type="search"
-          placeholder="Tên Việt, tên Latin, mã loài, tỉnh/vùng..."
+          placeholder="Tên loài, mã loài hoặc tỉnh, thành"
           [ngModel]="search()"
           name="search"
           (ngModelChange)="updateSearch($event)"
         />
       </label>
 
+      @for (field of taxonomyFilters; track field.key) {
+        <label [class.quality-field]="field.key === 'qualityGrade'">{{ field.label }}
+          <input [name]="field.key" [(ngModel)]="filters[field.key]" placeholder="Tất cả" />
+        </label>
+      }
+      <div class="species-picker">
+        <label>Chọn loài
+          <input name="speciesTerm" [(ngModel)]="speciesTerm" (keydown.enter)="$event.preventDefault(); findSpecies()" placeholder="Tên hoặc mã loài" />
+        </label>
+        <button type="button" class="ghost-button" (click)="findSpecies()">Tìm loài</button>
+        @if (speciesOptions().length) {
+          <select #speciesSelect aria-label="Chọn loài" [disabled]="species().length >= 20"
+            (change)="addSpecies(speciesSelect.value); speciesSelect.value = ''">
+            <option value="">Chọn loài (tối đa 20)</option>
+            @for (item of speciesOptions(); track speciesKey(item)) {
+              <option [value]="speciesKey(item)">{{ item.scientificName || item.vietnameseName || 'Chưa rõ tên loài' }}</option>
+            }
+          </select>
+        }
+        @if (speciesMessage()) { <span role="status">{{ speciesMessage() }}</span> }
+      </div>
+      @if (reserveId() || regions().length || species().length) {
+      <div class="selections">
+        @if (reserveId()) {
+          <button type="button" (click)="clearReserve()">{{ reserveName() }} ×</button>
+        }
+        @for (region of regions(); track region) {
+          <button type="button" (click)="removeRegion(region)">{{ region }} ×</button>
+        }
+        @for (item of species(); track speciesKey(item)) {
+          <button type="button" (click)="removeSpecies(item)">{{ item.scientificName || item.vietnameseName }} ×</button>
+        }
+      </div>
+      }
       <div class="filter-actions">
-        <button type="button" class="ghost-button" (click)="clearFilters()">Xóa</button>
-        <button type="button" class="ghost-button" [disabled]="!dashboard()" (click)="exportDashboardCsv()">Export CSV</button>
+        <button type="button" class="ghost-button" (click)="clearFilters()">Xóa bộ lọc</button>
+        <button type="button" class="ghost-button" [disabled]="!dashboard()" (click)="exportDashboardCsv()">Xuất CSV</button>
         <button type="submit" class="primary-button" [disabled]="isLoading()">
           {{ isLoading() ? 'Đang cập nhật' : 'Cập nhật' }}
         </button>
@@ -120,9 +154,7 @@
   } @else if (errorMessage() && !dashboard()) {
     <section class="state-panel is-error">{{ errorMessage() }}</section>
   } @else if (dashboard(); as data) {
-    @if (isLoading()) {
-      <section class="state-panel is-inline-loading">Đang cập nhật dữ liệu theo bộ lọc...</section>
-    }
+
 
     <app-dashboard-metric-strip [items]="summaryMetrics()" />
 
@@ -142,8 +174,97 @@
       <button type="button" [class.is-active]="activeSection() === 'iucn'" (click)="setSection('iucn')">
         IUCN & quý hiếm
       </button>
+      <button type="button" [class.is-active]="activeSection() === 'comparison'" (click)="setSection('comparison')">
+        So sánh loài và vùng
+      </button>
     </nav>
-
+    @if (isLoading()) {
+      <section class="state-panel is-inline-loading" role="status">Đang cập nhật dữ liệu...</section>
+    }
+    @if (displayedSection() === activeSection()) {
+    @if (activeSection() === 'comparison') {
+      <article class="panel analysis">
+        <h2>Tỷ lệ ghi nhận từng loài theo tỉnh, thành</h2>
+        <p>Mỗi hàng là một loài, mỗi cột là một tỉnh hoặc thành phố. Đọc ngang để so sánh cùng một loài giữa các vùng,
+          đọc dọc để so sánh các loài trong cùng một vùng.</p>
+        <p>Chọn tối đa 20 loài và 20 vùng. Nếu để trống, hệ thống chọn tối đa 8 vùng có nhiều ghi nhận nhất
+          và 8 loài có nhiều ghi nhận nhất trong các vùng đó.</p>
+        @if (data.comparison; as comparison) {
+          @if (!comparison.species.length) { <p>Không có ghi nhận phù hợp với bộ lọc.</p> }
+          @else {
+            <p class="comparison-guide">
+              <strong>Số in đậm</strong> là số ghi nhận của loài. <strong>Tỷ lệ</strong> là phần trăm số ghi nhận của loài
+              trong tổng số ghi nhận của vùng sau khi lọc. Khoảng trong ngoặc là khoảng tin cậy 95% của tỷ lệ này.
+            </p>
+            <div class="table-scroll comparison-matrix">
+              <table>
+                <thead><tr><th>Loài</th>
+                  @for (area of comparison.regions; track area.region) { <th scope="col">{{ area.region }}<small>{{ area.estimate.total | number }} ghi nhận</small></th> }
+                </tr></thead>
+                <tbody>
+                  @for (item of comparison.species; track item.key) {
+                    <tr><th scope="row">{{ comparisonName(item) }}</th>
+                      @for (cell of item.cells; track $index) {
+                        <td>
+                          @if (cell.total) {
+                            <strong>{{ cell.count | number }}</strong><small>{{ formatEstimate(cell) }}</small>
+                          } @else { Không có mẫu }
+                        </td>
+                      }
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            <h2>So sánh nhóm loài giữa các vùng</h2>
+            <p>Nhóm gồm các loài trong ma trận. Mỗi ghi nhận chỉ tính một lần cho cả nhóm, kể cả khi liên kết với nhiều loài.
+              Chênh lệch là tỷ lệ của nhóm tại từng vùng trừ tỷ lệ tại {{ comparison.regions[0].region }}.</p>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Vùng</th><th>Số loài đã chọn có ghi nhận</th><th>Ghi nhận nhóm / tổng vùng</th>
+                  <th>Tỷ lệ và KTC 95%</th><th>So với {{ comparison.regions[0].region }} (điểm %)</th></tr></thead>
+                <tbody>
+                  @for (area of comparison.regions; track area.region) {
+                    <tr><th>{{ area.region }}</th><td>{{ area.speciesCount | number }}</td>
+                      <td>{{ area.estimate.count | number }} / {{ area.estimate.total | number }}</td>
+                      <td>{{ formatEstimate(area.estimate) }}</td>
+                      <td>{{ area.difference === null ? '—' : (area.difference | number:'1.1-1') }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            <p>Khoảng tin cậy Wilson 95% giả định các ghi nhận độc lập. Tỷ lệ mô tả dữ liệu đã thu thập,
+              không phản ánh số cá thể hay mật độ quần thể trong tự nhiên.</p>
+          }
+        }
+      </article>
+    }
+    @if (activeSection() === 'temporal') {
+      <article class="panel analysis">
+        <details>
+          <summary>Toàn bộ {{ data.occurrencesByYear.length }} năm ghi nhận</summary>
+          <div class="table-scroll">
+            <table><thead><tr><th>Năm</th><th>Số loài</th><th>Occurrence</th></tr></thead>
+              <tbody>
+                @for (year of data.occurrencesByYear; track year.year) {
+                  <tr><th>{{ year.year }}</th><td>{{ year.speciesCount | number }}</td><td>{{ year.occurrenceCount | number }}</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </article>
+    }
+    <ng-template #pagination let-hasNext="hasNext" let-label="label">
+    @if (page() > 1 || hasNext) {
+      <nav class="pagination" [attr.aria-label]="label">
+        <button type="button" class="ghost-button" [disabled]="page() === 1 || isLoading()" (click)="loadDashboard(page() - 1)">Trang trước</button>
+        <span>Trang {{ page() }}</span>
+        <button type="button" class="ghost-button" [disabled]="!hasNext || isLoading()" (click)="loadDashboard(page() + 1)">Trang sau</button>
+      </nav>
+    }
+    </ng-template>
     <section class="dashboard-layout">
       @if (activeTab() === 'overview') {
         @if (activeSection() === 'composition') {
@@ -165,7 +286,7 @@
               (click)="filterFromDonut($event, speciesGroupDonutItems(data.speciesGroups), 'sourceGroup')"
             >
               <div>
-                <span>Species</span>
+                <span>Loài</span>
                 <strong>{{ speciesGroupTotal() | number }}</strong>
               </div>
             </div>
@@ -186,8 +307,8 @@
         <article class="panel donut-detail-panel">
           <div class="panel-heading">
             <div>
-              <span>Region share</span>
-              <h2>Vùng ghi nhận tổng quát</h2>
+              <span>Tỷ lệ ghi nhận</span>
+              <h2>Ghi nhận theo tỉnh, thành</h2>
             </div>
             <strong>{{ selectedGroupLabel() }}</strong>
           </div>
@@ -201,14 +322,14 @@
               (click)="filterFromDonut($event, regionDonutItems(), 'search')"
             >
               <div>
-                <span>Top vùng</span>
+                <span>Tỉnh, thành</span>
                 <strong>{{ visibleDonutCount(regionDonutItems()) }}</strong>
               </div>
             </div>
 
             <div class="donut-legend">
               @for (item of regionDonutItems(); track item.key) {
-                <button type="button" [disabled]="item.isRemainder" (click)="filterBySearch(item.key)">
+                <button type="button" [disabled]="item.isRemainder" (click)="filterByRegion(item.key)">
                   <i [style.background]="item.color"></i>
                   <span>{{ item.label }}</span>
                   <strong>{{ item.value | number }}</strong>
@@ -286,7 +407,7 @@
         <article class="panel source-panel overview-source-panel">
           <div class="panel-heading">
             <div>
-              <span>Data source</span>
+              <span>Nguồn dữ liệu</span>
               <h2>Dạng ghi nhận</h2>
             </div>
           </div>
@@ -294,7 +415,7 @@
           <div class="compact-bars">
             @for (basis of data.basisOfRecord; track basis.name) {
               <button type="button" (click)="filterByBasisOfRecord(basis.name)">
-                <span>{{ basis.name }}</span>
+                <span>{{ basisLabel(basis.name) }}</span>
                 <i><b [style.width]="barWidth(basis.count, maxBasisCount())"></b></i>
                 <strong>{{ basis.count | number }}</strong>
               </button>
@@ -307,26 +428,36 @@
         <article class="panel taxonomy-panel overview-taxonomy-panel">
           <div class="panel-heading">
             <div>
-              <span>Species richness matrix</span>
-              <h2>Độ giàu loài theo bộ và nhóm sinh vật</h2>
+              <span>Ma trận phân loại</span>
+              <h2>Độ giàu loài theo {{ rankNames[rank()] }} và nhóm sinh vật</h2>
             </div>
-            <strong>{{ taxonomyMatrixRows().length }} bộ</strong>
+            <strong>{{ taxonomyMatrixRows().length }} mục</strong>
           </div>
 
+          <div class="dashboard-controls">
+      <label class="rank-choice">Bậc phân loại
+        <select [ngModel]="rank()" (ngModelChange)="rank.set($event); loadDashboard()">
+          <option value="class">Lớp</option><option value="order">Bộ</option>
+          <option value="family">Họ</option><option value="genus">Chi</option>
+        </select>
+      </label>
+            <ng-container *ngTemplateOutlet="pagination; context: { hasNext: data.hasNext, label: 'Phân trang ma trận phân loại' }" />
+          </div>
           <div class="richness-legend">
             <span>Ít loài</span><i></i><i></i><i></i><i></i><i></i><span>Nhiều loài</span>
           </div>
 
-          <div class="taxonomy-matrix" role="table" aria-label="Ma trận độ giàu loài theo bộ">
+          @if (!data.taxonomyHighlights.length) { <p>Không có ghi nhận phù hợp.</p> }
+          <div class="taxonomy-matrix" role="table" aria-label="Ma trận độ giàu loài theo bậc phân loại">
             <div class="taxonomy-matrix-head" role="row">
-              <strong role="columnheader">Bộ</strong>
+              <strong role="columnheader">{{ rankNames[rank()] }}</strong>
               @for (column of taxonomyColumns; track column.key) {
                 <strong role="columnheader">{{ column.label }}</strong>
               }
             </div>
             @for (row of taxonomyMatrixRows(); track row.orderName) {
               <div class="taxonomy-matrix-row" role="row">
-                <button type="button" class="taxonomy-order" (click)="filterBySearch(row.orderName)">
+                <button type="button" class="taxonomy-order" (click)="filterByTaxonomy(row.orderName, appliedSourceGroup())">
                   <strong>{{ row.orderName }}</strong>
                   <small>{{ row.totalSpecies | number }} loài</small>
                 </button>
@@ -366,7 +497,7 @@
           <div class="region-year-list">
             @for (region of regionYearGroups(); track region.region) {
               <section>
-                <button type="button" class="region-filter-button" (click)="filterBySearch(region.region)">
+                <button type="button" class="region-filter-button" (click)="filterByRegion(region.region)">
                   <strong>{{ region.region }}</strong>
                   <span>{{ region.totalOccurrence | number }} occurrence</span>
                 </button>
@@ -391,25 +522,32 @@
           <article class="panel reserve-analysis-panel">
             <div class="panel-heading">
               <div>
-                <span>Conservation coverage</span>
+                <span>Khu bảo tồn</span>
                 <h2>Loài ghi nhận trong khu bảo tồn</h2>
               </div>
-              <strong>{{ data.reserveBreakdown.length }} khu có occurrence</strong>
+              @if (reserveId()) {
+                <button type="button" class="ghost-button" (click)="clearReserve()">Xem tất cả khu</button>
+              } @else {
+                <strong>{{ data.reserveBreakdown.length }} khu trên trang</strong>
+              }
             </div>
 
+            <ng-container *ngTemplateOutlet="pagination; context: { hasNext: data.hasNext, label: 'Phân trang khu bảo tồn' }" />
             @if (data.reserveBreakdown.length) {
               <div class="reserve-analysis-list">
+                <div class="reserve-heading">
+                  <span>Tên khu bảo tồn</span><span>Tỉnh, thành</span><span>Số loài</span><span>Occurrence</span>
+                </div>
                 @for (reserve of data.reserveBreakdown; track reserve.sourceId) {
-                  <button type="button" (click)="filterByReserve(reserve)">
-                    <div>
+                  <button type="button" [class.selected]="reserve.sourceId === reserveId()"
+                    [attr.aria-pressed]="reserve.sourceId === reserveId()" (click)="filterByReserve(reserve)">
+                    <span class="reserve-title">
                       <strong>{{ reserve.name }}</strong>
-                      <span>{{ reserve.reserveType || 'Khu bảo tồn' }} · {{ reserve.province || 'Chưa rõ tỉnh' }}</span>
-                    </div>
-                    <span class="reserve-analysis-counts">
-                      <b>{{ reserve.speciesCount | number }} loài</b>
-                      <small>{{ reserve.occurrenceCount | number }} occurrence</small>
+                      <small>{{ reserve.reserveType || 'Khu bảo tồn' }}</small>
                     </span>
-                    <i><em [style.width]="barWidth(reserve.speciesCount, maxReserveSpecies())"></em></i>
+                    <span class="reserve-province">{{ reserve.province || 'Chưa rõ tỉnh' }}</span>
+                    <b>{{ reserve.speciesCount | number }}<small> loài</small></b>
+                    <b>{{ reserve.occurrenceCount | number }}<small> occurrence</small></b>
                   </button>
                 }
               </div>
@@ -484,7 +622,7 @@
                 <a [routerLink]="species.detailUrl">
                   <i [style.background]="iucnColor(species.category)">{{ species.category }}</i>
                   <span>
-                    <strong>{{ species.vietnameseName || species.scientificName || species.speciesId }}</strong>
+                    <strong>{{ species.vietnameseName || species.scientificName || 'Chưa rõ tên loài' }}</strong>
                     <em>{{ species.scientificName || 'Chưa có tên khoa học' }}</em>
                   </span>
                   <small>{{ species.genus || 'Chưa rõ chi' }} · {{ species.sourceGroupLabel }}</small>
@@ -778,6 +916,43 @@
         </article>
       }
     </section>
+    @if (activeSection() === 'composition') {
+      <article class="panel analysis">
+        <details>
+          <summary>Loài và occurrence theo vùng ({{ data.summary.totalRegions }} tỉnh, thành)</summary>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Vùng</th><th>Số loài</th><th>Occurrence</th></tr></thead>
+            <tbody>
+              @for (area of data.occurrencesByRegion; track area.region) {
+                <tr><th>{{ area.region }}</th><td>{{ area.speciesCount | number }}</td><td>{{ area.occurrenceCount | number }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        </details>
+      </article>
+      <article class="panel analysis">
+        <div class="dashboard-controls">
+          <h2>Occurrence theo loài</h2>
+          <ng-container *ngTemplateOutlet="pagination; context: { hasNext: data.hasNext, label: 'Phân trang danh sách loài' }" />
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Loài</th><th>Họ</th><th>Occurrence</th><th>Số vùng</th><th>Năm đầu – cuối</th></tr></thead>
+            <tbody>
+              @for (item of data.speciesRanking; track item.detailUrl) {
+                <tr><th><a [routerLink]="item.detailUrl">{{ item.vietnameseName || item.scientificName || 'Chưa rõ tên loài' }}</a>
+                  @if (item.vietnameseName && item.scientificName) { <small>{{ item.scientificName }}</small> }</th>
+                  <td>{{ item.family || '—' }}</td><td>{{ item.occurrenceCount | number }}</td><td>{{ item.regionCount | number }}</td>
+                  <td>{{ item.earliestObservedYear || '—' }} – {{ item.latestObservedYear || '—' }}</td></tr>
+              } @empty { <tr><td colspan="5">Không có ghi nhận phù hợp.</td></tr> }
+            </tbody>
+          </table>
+        </div>
+      </article>
+    }
+    }
   }
 </main>
 

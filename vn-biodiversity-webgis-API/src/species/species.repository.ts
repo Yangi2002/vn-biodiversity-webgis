@@ -1,4 +1,4 @@
-﻿import { Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { FungiSpeciesRepository } from './sources/fungi-species.repository';
 import type { SpeciesSourceTable } from './types/species-source.type';
@@ -419,6 +419,8 @@ const DIRECT_SPECIES_DEDUP_CTE_SQL = `
 const SPECIES_ALIAS_CTE_SQL = `
   species_aliases AS (
     SELECT $1::text AS source_table, $2::text AS species_id, 0 AS match_rank
+    WHERE EXISTS (SELECT 1 FROM (${SPECIES_UNION_SQL}) published
+      WHERE published.source_table = $1 AND published.species_id = $2)
     UNION
     SELECT duplicate_species.source_table, duplicate_species.species_id, 1 AS match_rank
     FROM fungi_db_vn fungi_species
@@ -833,6 +835,8 @@ export class SpeciesRepository {
         WHERE source_table = $1
           AND species_id = $2
           AND image_order = $3
+          AND EXISTS (SELECT 1 FROM (${SPECIES_UNION_SQL}) published
+            WHERE published.source_table = $1 AND published.species_id = $2)
         LIMIT 1
       `,
       sourceTable,
@@ -864,6 +868,8 @@ export class SpeciesRepository {
         WHERE source_table = $1
           AND species_id = $2
           AND image_order = $3
+          AND EXISTS (SELECT 1 FROM (${SPECIES_UNION_SQL}) published
+            WHERE published.source_table = $1 AND published.species_id = $2)
           AND image_data IS NOT NULL
         LIMIT 1
       `,
@@ -891,6 +897,11 @@ export class SpeciesRepository {
         FROM site_keyword_images
         WHERE keyword_id = $1::bigint
           AND image_order = $2
+          AND EXISTS (
+            SELECT 1 FROM species_keyword_links link
+            JOIN (${SPECIES_UNION_SQL}) published USING (source_table, species_id)
+            WHERE link.keyword_id = $1::bigint
+          )
         LIMIT 1
       `,
       keywordId,

@@ -1,8 +1,8 @@
-<section class="species-occurrence-panel" aria-label="Bản đồ phân bố loài">
+<section class="species-occurrence-panel" [attr.aria-label]="activeEnvironmentalLayer() ? 'Bản đồ số đo GEE' : 'Bản đồ phân bố loài'">
   <div class="occurrence-heading">
     <div>
-      <p class="eyebrow">Bản đồ phân bố</p>
-      <h2>Ghi nhận occurrence của loài</h2>
+      <p class="eyebrow">{{ activeEnvironmentalLayer() ? 'GEE' : 'Bản đồ phân bố' }}</p>
+      <h2>{{ activeEnvironmentalLayer() ? 'Số đo môi trường theo vùng' : 'Ghi nhận occurrence của loài' }}</h2>
     </div>
 
     @if (occurrenceMap(); as mapData) {
@@ -105,6 +105,41 @@
     </div>
   }
 
+  @if (activeEnvironmentalLayer(); as layer) {
+    <div class="gee-controls">
+      <label>
+        <span>Lớp số đo GEE</span>
+        <select [value]="layer.key" (change)="selectEnvironmentalLayer($any($event.target).value)">
+          @for (item of environmentalLayers(); track item.key) {
+            <option [value]="item.key">{{ item.title }}</option>
+          }
+        </select>
+      </label>
+      @if (layer.min === layer.max) {
+        <p><span class="gee-swatch" [style.background-color]="layer.colors[2]"></span>
+          {{ layer.min | number:'1.0-4' }} {{ layer.unit }}</p>
+      } @else {
+        <div class="gee-scale">
+          <small>{{ layer.min | number:'1.0-4' }} {{ layer.unit }}</small>
+          <span aria-hidden="true">
+            @for (color of layer.colors; track color) { <i [style.background-color]="color"></i> }
+          </span>
+          <small>{{ layer.max | number:'1.0-4' }} {{ layer.unit }}</small>
+        </div>
+      }
+      <p>Màu biểu thị giá trị GEE theo vùng và kỳ đo. Nhấn vào vùng để xem số đo và lý do ghép với ghi nhận.</p>
+      <p>Viền đứt biểu thị vùng tham chiếu lân cận. Các ô làm tròn giữ cách hiển thị vị trí của bản đồ ghi nhận.</p>
+    </div>
+  }
+  @if (assistantMode()) {
+      <div class="assistant-map-controls" aria-label="Chọn ngữ cảnh để hỏi">
+        <button type="button" (click)="startArea()" [attr.aria-pressed]="drawingArea()">Khoanh vùng để hỏi</button>
+        @if (selectionMessage()) {
+          <button type="button" (click)="clearAssistantSelection()">Bỏ chọn</button>
+        }
+        <p aria-live="polite">{{ selectionMessage() || 'Bấm một điểm ghi nhận để hỏi về điểm đó.' }}</p>
+      </div>
+  }
   <div class="species-map-shell">
     <div #mapContainer class="species-map"></div>
 

@@ -1,3 +1,4 @@
+import { catalogRevision } from '../common/utils/catalog-revision';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { OccurrenceCellDetailQueryDto } from './dto/occurrence-cell-detail-query.dto';
 import type { OccurrenceOverviewQueryDto } from './dto/occurrence-overview-query.dto';
@@ -46,6 +47,7 @@ export class OccurrenceService {
     const longitude = this.parseCoordinate(query.longitude, 'longitude', -180, 180);
     const filters = this.parseFilters(query);
     const cacheKey = stableCacheKey('occurrence:cell-detail', {
+      catalogRevision,
       filters,
       gridSize,
       latitude,
@@ -57,10 +59,11 @@ export class OccurrenceService {
     );
   }
 
-  getSpeciesOccurrences(
+  async getSpeciesOccurrences(
     sourceTable: string,
     speciesId: string,
     query: SpeciesOccurrenceQueryDto,
+    fullView = false,
   ): Promise<SpeciesOccurrenceMap> {
     if (!isSpeciesSourceTable(sourceTable)) {
       throw new BadRequestException('Invalid species source table.');
@@ -93,7 +96,7 @@ export class OccurrenceService {
       yearTo,
     });
 
-    return this.speciesOccurrenceCache.getOrSet(cacheKey, () =>
+    const result = await this.speciesOccurrenceCache.getOrSet(cacheKey, () =>
       this.occurrenceRepository.getSpeciesOccurrences(sourceTable, speciesId, {
         basisOfRecord,
         imageMode,
@@ -103,6 +106,22 @@ export class OccurrenceService {
         yearTo,
       }),
     );
+    const sensitive = await this.occurrenceRepository.isSensitive(sourceTable, speciesId);
+    if (fullView && !sensitive) return result;
+    return {
+      ...result,
+      points: result.points.map(point => ({
+        ...point,
+        observer: null, locality: null, location: null,
+        ...(sensitive ? {
+          latitude: Math.round(point.latitude * 10) / 10,
+          longitude: Math.round(point.longitude * 10) / 10,
+          gadm: null,
+          gadmLevels: point.gadmLevels.filter(level => ['level0', 'level1'].includes(level.level)),
+          occurrenceUrl: null,
+        } : {}),
+      })),
+    };
   }
 
   private parseGridSize(value: string | undefined): number {
